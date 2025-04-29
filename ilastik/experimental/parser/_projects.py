@@ -20,7 +20,7 @@
 ###############################################################################
 # pyright: strict
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from . import types
 
@@ -37,3 +37,16 @@ class AutocontextProject(types.applets.ProjectBase):
     classifier_stage1: types.applets.PixelClassification = Field(alias="PixelClassification")
     feature_matrix_stage2: types.applets.FeatureSelection = Field(alias="FeatureSelections01")
     classifier_stage2: types.applets.PixelClassification = Field(alias="PixelClassification01")
+
+
+class _ObjectClassificationProjectBase(BaseModel):
+    input_data: types.applets.InputData = Field(alias="Input Data")
+    classifier: types.applets.ObjectClassificationClassifier = Field(alias="ObjectClassification")
+
+
+class ObjectClassificationFromSegmentationProject(_ObjectClassificationProjectBase):
+    pass
+
+
+class ObjectClassificationFromProbabilitiesProject(_ObjectClassificationProjectBase):
+    threshdolding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")

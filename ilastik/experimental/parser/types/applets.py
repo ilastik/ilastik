@@ -42,6 +42,7 @@ from .base import (
     ILPBase,
     ILPLocationAware,
     LaneName,
+    deserialize_arraylike_from_h5,
 )
 
 BlockName = Annotated[str, StringConstraints(pattern=r"block\d{4}")]
@@ -145,14 +146,20 @@ class FeatureSelection(BaseModel):
         return sigmas
 
 
-class PixelClassification(BaseModel):
+class ClassifierBase(BaseModel):
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+    )
+    classifier: H5Classifier = Field(alias="ClassifierForests")
+    label_names: List[str] = Field(alias="LabelNames")
+
+
+class PixelClassification(ClassifierBase):
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
     )
 
-    classifier: H5Classifier = Field(alias="ClassifierForests")
     classifier_factory: H5ClassifierFactory = Field(alias="ClassifierFactory")
-    label_names: List[str] = Field(alias="LabelNames")
     bookmarks: OrderedDict[LaneNameNoPrefix, Annotated[bytes, BeforeValidator(lambda x: x[()].tobytes())]] = Field(
         default_factory=OrderedDict, alias="Bookmarks"
     )
@@ -163,6 +170,26 @@ class PixelClassification(BaseModel):
     pmap_colors: H5Array[numpy.int64] | None = Field(default=None, alias="PmapColors")
     storage_version: H5String | None = Field(default=None, alias="StorageVersion")
 
-    @property
-    def label_count(self) -> int:
-        return len(self.label_names)
+
+class ObjectClassificationClassifier(ClassifierBase):
+    pass
+
+
+class SmootherSigma(BaseModel):
+    x: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
+    y: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
+    z: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
+
+
+class ThresholdTwoLevels(BaseModel):
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+    )
+    min_size: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="MinSize")
+    max_size: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="MaxSize")
+    sigmas: SmootherSigma = Field(alias="SmootherSigma")
+    low_threshold: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="LowThreshold")
+    high_threshold: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="HighThreshold")
+    threshold_operator: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="CurOperator")
+    channel: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="Channel")
+    core_channel: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="CoreChannel")
