@@ -21,12 +21,15 @@
 # pyright: strict
 from collections import OrderedDict
 from pathlib import Path
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional, Tuple
 
+import annotated_types
 import h5py
 import numpy
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 from typing_extensions import Self
+
+from ilastik.applets.base.appletSerializer.serializerUtils import deserialize_string_from_h5
 
 from .base import (
     ABSOLUTE_CLASS,
@@ -45,6 +48,7 @@ from .base import (
     deserialize_arraylike_from_h5,
 )
 
+OCMargin = Annotated[Tuple[int, ...], annotated_types.Len(2, 3)]
 BlockName = Annotated[str, StringConstraints(pattern=r"block\d{4}")]
 LaneNameLabel = Annotated[str, StringConstraints(pattern=r"labels\d{3}")]
 LaneNameNoPrefix = Annotated[str, StringConstraints(pattern=r"\d{4}")]
@@ -193,3 +197,32 @@ class ThresholdTwoLevels(BaseModel):
     threshold_operator: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="CurOperator")
     channel: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="Channel")
     core_channel: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="CoreChannel")
+
+
+class ObjectFeature(BaseModel):
+    # TODO:
+    # pydantic.errors.PydanticSchemaGenerationError:
+    #    Unable to generate pydantic-core schema for numpy.ndarray[typing.Any, numpy.dtype[numpy.bool_]].
+    # Set `arbitrary_types_allowed=True` in the model_config to ignore this error or implement
+    # `__get_pydantic_core_schema__` on your type to fully support it.
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+    )
+    advanced: Annotated[numpy.bool_, BeforeValidator(deserialize_arraylike_from_h5)]
+    detailtext: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
+    displaytext: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
+    tooltip: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
+    group: Optional[Annotated[str, BeforeValidator(deserialize_string_from_h5)]] = None
+    margin: Optional[
+        Annotated[
+            OCMargin, BeforeValidator(lambda x: tuple(x.tolist())), BeforeValidator(deserialize_arraylike_from_h5)
+        ]
+    ] = None
+
+
+class ObjectExtraction(BaseModel):
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+    )
+
+    feature_plugins: Dict[str, Dict[str, ObjectFeature]] = Field(alias="Features")

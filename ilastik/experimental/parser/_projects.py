@@ -41,6 +41,7 @@ class AutocontextProject(types.applets.ProjectBase):
 
 class _ObjectClassificationProjectBase(BaseModel):
     input_data: types.applets.InputData = Field(alias="Input Data")
+    object_extraction: types.applets.ObjectExtraction = Field(alias="ObjectExtraction")
     classifier: types.applets.ObjectClassificationClassifier = Field(alias="ObjectClassification")
 
 
