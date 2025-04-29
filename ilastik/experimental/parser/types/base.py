@@ -19,8 +19,9 @@
 #          http://ilastik.org/license.html
 ###############################################################################
 import json
+import numbers
 from dataclasses import dataclass
-from typing import Annotated, Any, List, LiteralString, OrderedDict, TypeVar, Tuple
+from typing import Annotated, Any, List, LiteralString, OrderedDict, TypeVar, Tuple, Union
 
 import annotated_types
 import h5py
@@ -57,6 +58,44 @@ def deserialize_axistags(at_str: str) -> List[_VigraAxisTags]:
 
 def deserialize_str_list_from_h5(str_list: h5py.Dataset) -> List[str]:
     return [x.decode() for x in str_list]
+
+
+def ensure_encoded(val: Union[str, bytes]) -> bytes:
+    if isinstance(val, str):
+        val = val.encode("utf-8")
+
+    return val
+
+
+def write_level(group, dict_repr):
+    for k, v in dict_repr.items():
+        if isinstance(v, dict):
+            new_group = group.create_group(k)
+
+            write_level(new_group, v)
+            continue
+        # TODO: check optional inputs, these should be empty dicts, not None
+        if v is None:
+            new_group = group.create_group(k)
+            continue
+
+        if isinstance(v, (str, bytes)):
+            group.create_dataset(name=k, data=ensure_encoded(v))
+        elif isinstance(v, (list, tuple)):
+            data = []
+            for val in v:
+                if isinstance(val, (str, bytes)):
+                    data.append(ensure_encoded(val))
+                else:
+                    data.append(val)
+
+            group.create_dataset(name=k, data=v)
+        elif isinstance(v, numbers.Number):
+            group.create_dataset(name=k, data=v)
+        else:
+            raise ValueError(f"No clue how to serialize {v} of {type(v)=} to hdf5.")
+
+    return group
 
 
 LaneName = Annotated[str, StringConstraints(pattern=r"lane\d{4}")]

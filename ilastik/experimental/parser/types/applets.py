@@ -22,6 +22,7 @@
 from collections import OrderedDict
 from typing import Annotated, Dict, List, Literal, Optional
 
+import h5py
 import numpy
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -59,6 +60,48 @@ WorkflowName = Literal[
     "Trainable Domain Adaptation (Local) (beta)",
     "Trainable Domain Adaptation (Local)",
 ]
+
+RELATIVE_CLASS = "RelativeFilesystemDatasetInfo"
+ABSOLUTE_CLASS = "FilesystemDatasetInfo"
+
+
+class ILPLocationAware(BaseModel):
+    def model_post_init(self, __context):
+        self._ilp_file = __context["ilp_file"]
+
+    @property
+    def ilp(self):
+        return self._ilp_file
+
+
+class ILPBase(BaseModel):
+    def model_dump_hdf5(
+        self,
+        h5group: h5py.Group,
+        *,
+        mode: Literal["hdf5"] = "hdf5",
+        include=None,
+        exclude=None,
+        exclude_unset: bool = False,
+        exclude_defaults: bool = False,
+        exclude_none: bool = False,
+        round_trip: bool = False,
+        warnings: bool = True,
+    ) -> h5py.Group:
+        python_model = super().model_dump(
+            mode="python",
+            include=include,
+            exclude=exclude,
+            by_alias=True,
+            exclude_unset=exclude_unset,
+            exclude_defaults=exclude_defaults,
+            exclude_none=exclude_none,
+            round_trip=round_trip,
+            warnings=warnings,
+        )
+
+        write_level(h5group, python_model)
+        return h5group
 
 
 class ProjectBase(BaseModel):
