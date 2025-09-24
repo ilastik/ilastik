@@ -24,7 +24,10 @@ from typing import Annotated, Dict, List, Literal, Optional
 
 import h5py
 import numpy
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+import numpy.typing as npt
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+
+from ilastik.applets.base.appletSerializer.serializerUtils import deserialize_string_from_h5
 
 from .base import (
     DatasetInfo,
@@ -34,8 +37,15 @@ from .base import (
     H5List,
     H5Literal,
     H5String,
+    LabelBlock,
     LaneName,
+    deserialize_arraylike_from_h5,
+    deserialize_label_block_from_h5,
 )
+
+BlockName = Annotated[str, StringConstraints(pattern=r"block\d{4}")]
+LaneNameLabel = Annotated[str, StringConstraints(pattern=r"labels\d{3}")]
+LaneNameNoPrefix = Annotated[str, StringConstraints(pattern=r"\d{4}")]
 
 WorkflowName = Literal[
     "Animal Conservation Tracking Workflow from Binary Image",
@@ -175,9 +185,23 @@ class PixelClassification(BaseModel):
         arbitrary_types_allowed=True,
     )
 
+    bookmarks: OrderedDict[LaneNameNoPrefix, Annotated[bytes, BeforeValidator(lambda x: x[()].tobytes())]] = Field(
+        alias="Bookmarks"
+    )
+    """Values of this dict are pickled list probably, not really used in ilastik currently, deserializing as binary string"""
     classifier: H5Classifier = Field(alias="ClassifierForests")
     classifier_factory: H5ClassifierFactory = Field(alias="ClassifierFactory")
+    label_colors: Annotated[npt.NDArray[numpy.int64], BeforeValidator(deserialize_arraylike_from_h5)] = Field(
+        alias="LabelColors"
+    )
     label_names: List[str] = Field(alias="LabelNames")
+    label_sets: OrderedDict[
+        LaneNameLabel, OrderedDict[BlockName, Annotated[LabelBlock, BeforeValidator(deserialize_label_block_from_h5)]]
+    ] = Field(alias="LabelSets")
+    pmap_colors: Annotated[npt.NDArray[numpy.int64], BeforeValidator(deserialize_arraylike_from_h5)] = Field(
+        alias="PmapColors"
+    )
+    storage_version: Annotated[str, BeforeValidator(deserialize_string_from_h5)] = Field(alias="StorageVersion")
 
     @property
     def label_count(self) -> int:

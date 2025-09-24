@@ -49,12 +49,27 @@ class _VigraAxisTags:
     description: str
 
 
+@dataclass
+class LabelBlock:
+    axistags: List[_VigraAxisTags]
+    block_slice: str
+    label_data: "npt.NDArray[numpy.int64]"
+
+
 def deserialize_arraylike_from_h5(ds: h5py.Dataset) -> Any:
     return ds[()]
 
 
 def deserialize_axistags(at_str: str) -> List[_VigraAxisTags]:
     return [_VigraAxisTags(**at) for at in json.loads(at_str)["axes"]]
+
+
+def deserialize_label_block_from_h5(ds: h5py.Dataset) -> LabelBlock:
+    return LabelBlock(
+        axistags=deserialize_axistags(ds.attrs["axistags"]),
+        block_slice=ds.attrs["blockSlice"],
+        label_data=deserialize_arraylike_from_h5(ds),
+    )
 
 
 def deserialize_str_list_from_h5(str_list: h5py.Dataset) -> List[str]:
@@ -139,9 +154,9 @@ class DatasetInfo(BaseModel):
     location: Annotated[Literal["FileSystem", "ProjectInternal"], BeforeValidator(deserialize_string_from_h5)]
     nickname: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
     normalize_display: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(alias="normalizeDisplay")
-    scale_locked: Annotated[bool, BeforeValidator(lambda x: bool(x))]
+    scale_locked: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(default=False)
     shape: H5NDShape
-    working_scale: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
+    working_scale: Annotated[str, BeforeValidator(deserialize_string_from_h5)] = Field(default="")
 
     @property
     def tagged_shape(self) -> OrderedDict[str, int]:
