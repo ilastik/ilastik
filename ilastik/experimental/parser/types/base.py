@@ -21,13 +21,14 @@
 import json
 import numbers
 from dataclasses import dataclass
-from typing import Annotated, Any, List, LiteralString, OrderedDict, TypeVar, Tuple, Union
+from pathlib import Path
+from typing import Annotated, Any, List, Literal, LiteralString, OrderedDict, TypeVar, Tuple, Union
 
 import annotated_types
 import h5py
 import numpy
 import numpy.typing as npt
-from pydantic import BaseModel, BeforeValidator, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
 from ilastik.applets.base.appletSerializer.legacyClassifiers import (
     deserialize_classifier,
@@ -124,7 +125,23 @@ H5VigraAxisTags = Annotated[VigraAxisTags, BeforeValidator(deserialize_string_fr
 
 class DatasetInfo(BaseModel):
     axistags: H5VigraAxisTags
+    allow_labels: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(alias="allowLabels")
+    classname: Annotated[
+        Literal["ProjectInternalDatasetInfo", "FilesystemDatasetInfo", "RelativeFilesystemDatasetInfo"],
+        BeforeValidator(deserialize_string_from_h5),
+    ] = Field(alias="__class__")
+    dataset_id: Annotated[str, BeforeValidator(deserialize_string_from_h5)] = Field(alias="datasetId")
+    display_mode: Annotated[
+        Literal["default", "grayscale", "rgba", "random-colortable", "alpha-modulated", "binary-mask"],
+        BeforeValidator(deserialize_string_from_h5),
+    ]
+    file_path: Annotated[Path, BeforeValidator(deserialize_string_from_h5)] = Field(alias="filePath")
+    location: Annotated[Literal["FileSystem", "ProjectInternal"], BeforeValidator(deserialize_string_from_h5)]
+    nickname: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
+    normalize_display: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(alias="normalizeDisplay")
+    scale_locked: Annotated[bool, BeforeValidator(lambda x: bool(x))]
     shape: H5NDShape
+    working_scale: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
 
     @property
     def tagged_shape(self) -> OrderedDict[str, int]:
