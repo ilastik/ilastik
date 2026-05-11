@@ -1,7 +1,7 @@
 ###############################################################################
 #   ilastik: interactive learning and segmentation toolkit
 #
-#       Copyright (C) 2011-2024, the ilastik developers
+#       Copyright (C) 2011-2026, the ilastik developers
 #                                <team@ilastik.org>
 #
 # This program is free software; you can redistribute it and/or
@@ -20,20 +20,20 @@
 ###############################################################################
 # pyright: strict
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from . import types
 
 
-class PixelClassificationProject(types.ProjectBase):
-    input_data: types.InputData = Field(alias="Input Data")
-    feature_matrix: types.FeatureMatrix = Field(alias="FeatureSelections")
-    classifier: types.Classifier = Field(alias="PixelClassification")
+class PixelClassificationProject(types.applets.ProjectBase):
+    input_data: types.applets.InputData = Field(alias="Input Data")
+    feature_matrix: types.applets.FeatureMatrix = Field(alias="FeatureSelections")
+    classifier: types.applets.Classifier = Field(alias="PixelClassification")
 
 
-class AutocontextProject(types.ProjectBase):
-    input_data: types.InputData = Field(alias="Input Data")
-    feature_matrix_stage1: types.FeatureMatrix = Field(alias="FeatureSelections")
-    classifier_stage1: types.Classifier = Field(alias="PixelClassification")
-    feature_matrix_stage2: types.FeatureMatrix = Field(alias="FeatureSelections01")
-    classifier_stage2: types.Classifier = Field(alias="PixelClassification01")
+class AutocontextProject(types.applets.ProjectBase):
+    input_data: types.applets.InputData = Field(alias="Input Data")
+    feature_matrix_stage1: types.applets.FeatureMatrix = Field(alias="FeatureSelections")
+    classifier_stage1: types.applets.Classifier = Field(alias="PixelClassification")
+    feature_matrix_stage2: types.applets.FeatureMatrix = Field(alias="FeatureSelections01")
+    classifier_stage2: types.applets.Classifier = Field(alias="PixelClassification01")
