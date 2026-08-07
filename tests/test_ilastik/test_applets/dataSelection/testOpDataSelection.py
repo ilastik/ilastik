@@ -41,6 +41,8 @@ from lazyflow.utility.io_util.multiscaleStore import DEFAULT_SCALE_KEY
 from lazyflow.utility.pathHelpers import PathComponents
 from lazyflow.graph import Operator, OperatorWrapper, InputSlot, OutputSlot
 from lazyflow.operators.generic import OpMultiArrayMerger
+from lazyflow.operators.ioOperators.opExportSlot import OpExportSlot
+from ilastik.applets.dataSelection import DataSelectionApplet
 from ilastik.applets.dataSelection.opDataSelection import (
     OpMultiLaneDataSelectionGroup,
     OpDataSelectionGroup,
@@ -1228,6 +1230,98 @@ class TestOpDataSelection_OMEZarr:
             op_data_lane.ScaleChangeFinished.disconnect()
             op_data_lane.ActiveScaleGroup.setValue("s0")
             op_data_lane.ScaleChangeFinished.setValue(True)
+
+    @pytest.mark.parametrize("relative", [True, False], ids=["relative", "absolute"])
+    def test_loads_filesystem_ome_zarr(self, serializer, empty_project_file, two_ome_zarrs, relative):
+        project = empty_project_file
+        _, zarr_path = two_ome_zarrs
+        expected_class = RelativeFilesystemDatasetInfo if relative else FilesystemDatasetInfo
+        project_group = project.create_group(TOP_GROUP_NAME)
+        project_group.create_dataset("StorageVersion", data=serializer.version)
+        project_group.create_dataset("Role Names", data=[b"Raw Data"])
+        info_path = "infos/lane0000/Raw Data"
+        info_group = project_group.create_group(info_path)
+        axis_tags = vigra.defaultAxistags("tczxy")
+        entries = {
+            "__class__": expected_class.__name__,
+            "filePath": zarr_path.name if relative else str(zarr_path),
+            "nickname": "saved nickname",
+            "allowLabels": False,
+            "axistags": axis_tags.toJSON(),
+            "display_mode": "grayscale",
+            "drange": (10, 200),
+            "normalizeDisplay": False,
+            "working_scale": "s1",
+            "scale_locked": True,
+        }
+        for key, value in entries.items():
+            info_group.create_dataset(key, data=value)
+
+        serializer.deserializeFromHdf5(project, project.filename, headless=True)
+
+        info = serializer.topLevelOperator.get_lane(0).get_dataset_info("Raw Data")
+        assert type(info) is expected_class
+        assert Path(info.effective_path) == Path(entries["filePath"])
+        assert info.project_file == project
+        assert info.nickname == entries["nickname"]
+        assert not info.allowLabels
+        assert info.axistags == axis_tags
+        assert info.display_mode == entries["display_mode"]
+        assert info.drange == entries["drange"]
+        assert not info.normalizeDisplay
+        assert info.working_scale == entries["working_scale"]
+        assert info.laneShape == (2, 3, 4, 50, 50)
+        assert info.scale_locked
+
+        assert not serializer.isDirty()
+        serializer.serializeToHdf5(project, project.filename)
+        assert project_group[info_path]["__class__"][()].decode() == expected_class.__name__
+        assert Path(project_group[info_path]["filePath"][()].decode()) == Path(entries["filePath"])
+
+    def test_cli_glob_matching_one_ome_zarr(self, graph, two_ome_zarrs):
+        _, zarr_path = two_ome_zarrs
+        workflow = Operator(graph=graph)
+        workflow.shell = Mock()
+        applet = DataSelectionApplet(workflow, "Input Data", "Input Data")
+        applet.topLevelOperator.DatasetRoles.setValue(["Raw Data"])
+        pattern = str(zarr_path.parent / "scales3*.zarr")  # the other one is called "scales2.zarr"
+        args = applet.get_arg_parser(applet.role_names).parse_args([pattern])
+
+        (lane_config,) = applet.lane_configs_from_parsed_args(args)
+
+        info = lane_config["Raw Data"]
+        assert isinstance(info, FilesystemDatasetInfo)
+        assert info.expanded_paths == [zarr_path.as_posix()]
+        assert list(info.scales) == ["s0", "s1", "s2"]
+
+    def test_filesystem_ome_zarr_scale_selection_and_export(self, graph, two_ome_zarrs):
+        _, zarr_path = two_ome_zarrs
+        info = FilesystemDatasetInfo(filePath=str(zarr_path))
+        target_shape = dict(zip("tczyx", (2, 3, 4, 25, 25)))
+
+        assert info.has_scale_matching_shape(target_shape)
+        info.switch_to_scale_with_shape(target_shape)
+        assert info.working_scale == "s2"
+        assert info.laneShape == (2, 3, 4, 25, 25)
+
+        provider = info.get_provider_slot(graph=graph)
+        assert provider.meta.active_scale == "s2"
+        provider.operator.cleanUp()
+
+        op = OpDataSelection(graph=graph, WorkingDirectory=str(zarr_path.parent), Dataset=info)
+        assert op.Image.meta.active_scale == "s2"
+
+        op.ActiveScale.setValue("s1")
+        assert info.working_scale == "s1"
+        assert op.Image.meta.active_scale == "s1"
+        assert op.Image.meta.shape == (2, 3, 4, 50, 50)
+        assert op.Image.meta.scales == info.scales
+
+        export = OpExportSlot(graph=graph)
+        export.Input.connect(op.Image)
+        export.OutputFormat.setValue("multi-scale OME-Zarr")
+        export.OutputFilenameFormat.setValue(str(zarr_path.parent / "export"))
+        assert list(export.TargetScales.value) == ["s1", "s2"]
 
 
 class TestOpDataSelection_DatasetInfo:
