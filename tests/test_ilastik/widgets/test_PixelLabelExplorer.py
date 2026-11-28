@@ -18,6 +18,7 @@
 # on the ilastik web site at:
 #          http://ilastik.org/license.html
 ###############################################################################
+from contextlib import nullcontext
 from functools import partial
 from types import SimpleNamespace
 from typing import Iterator, Literal, Tuple
@@ -346,6 +347,45 @@ def test_delete_selected_annotations_undo_redo(qtbot, request, pipeline_variant)
     numpy.testing.assert_array_equal(output[:].wait(), data)
     explorer.cleanup()
     sink.clean_up()
+
+
+@pytest.mark.parametrize("defer_refresh", [False, True], ids=["table-refreshed", "table-refresh-pending"])
+def test_delete_stale_selection_preserves_replacement(
+    qtbot, label_pipeline_blocked, label_explorer_blocked, defer_refresh
+):
+    cache = label_pipeline_blocked
+    cache.eraser.setValue(255)
+    input_slot, explorer = label_explorer_blocked
+    pixel = (slice(1, 2), slice(1, 2), slice(1, 2), slice(0, 1))
+    input_slot[pixel] = numpy.full((1, 1, 1, 1), 1, dtype="uint8")
+    explorer.show()
+    qtbot.waitExposed(explorer)
+    assert explorer.tableWidget.rowCount() == 1
+    selection = [explorer.tableWidget.item(0, 0).data(Qt.UserRole + 1)]
+
+    stack = QUndoStack(explorer)
+    sink = LazyflowSinkSource(cache.Output, input_slot, eraser_value=255)
+    gui = SimpleNamespace(
+        _labelingSlots=SimpleNamespace(labelEraserValue=cache.eraser),
+        editor=SimpleNamespace(_undoStack=stack, brushingController=SimpleNamespace(_dataSink=sink)),
+    )
+    explorer.deleteRequested.connect(partial(LabelingGui._delete_explorer_annotations, gui, explorer))
+    try:
+        # Simulate an edit between capturing the selection and handling the delete request.
+        # The old annotation can be absent from the table or still cached until refresh.
+        with explorer.batched_updates() if defer_refresh else nullcontext():
+            input_slot[pixel] = numpy.full((1, 1, 1, 1), 2, dtype="uint8")
+            explorer.deleteRequested.emit(selection)
+
+        expected = numpy.zeros(cache.Output.meta.shape, dtype="uint8")
+        expected[pixel] = 2
+        numpy.testing.assert_array_equal(cache.Output[:].wait(), expected)
+        assert stack.count() == 0
+        assert explorer.tableWidget.rowCount() == 1
+        assert explorer.tableWidget.item(0, 0).data(Qt.UserRole + 1).label == 2
+    finally:
+        explorer.cleanup()
+        sink.clean_up()
 
 
 @pytest.mark.parametrize("axiskeys", ["txyzc", "tzyxc"])
