@@ -68,6 +68,7 @@ class CarvingGui(LabelingGui):
 
         # members
         self._doneSegmentationLayer = None
+        self._segmentationLayer = None
         self._showSegmentationIn3D = False
         # end: members
 
@@ -707,17 +708,16 @@ class CarvingGui(LabelingGui):
     def _update_colors(self):
         """Update colors of objects in 3D viewport"""
         op = self.topLevelOperatorView
-        # The done segmentation layer is only available once the layers have
-        # been set up, which happens after the GUI is initialized.
-        if self._doneSegmentationLayer is None or not self._shownObjects3D:
-            return
-        ctable = self._doneSegmentationLayer.colorTable
+        # Saved objects: colors from the "one color per object" layer. That layer
+        # is only available once the layers have been set up.
+        if self._doneSegmentationLayer is not None:
+            ctable = self._doneSegmentationLayer.colorTable
+            for name, label in self._shownObjects3D.items():
+                color = QColor(ctable[op.MST.value.object_names[name]])
+                color = (color.red() / 255, color.green() / 255, color.blue() / 255)
+                self._renderMgr.setColor(label, color)
 
-        for name, label in self._shownObjects3D.items():
-            color = QColor(ctable[op.MST.value.object_names[name]])
-            color = (color.red() / 255, color.green() / 255, color.blue() / 255)
-            self._renderMgr.setColor(label, color)
-
+        # current segmentation: Object label's pmap color
         if self._showSegmentationIn3D and self._segmentation_3d_label is not None:
             # color of the foreground label from label list data
             labels = self.labelListData
@@ -794,7 +794,12 @@ class CarvingGui(LabelingGui):
             # source.setRelabeling(numpy.arange(256, dtype=numpy.uint8))
 
             # assign to the object label color, 0 is transparent, 1 is background
-            colortable = [QColor(0, 0, 0, 0).rgba(), QColor(0, 0, 0, 0).rgba(), labellayer._colorTable[2]]
+            object_color = self.labelListData[1].pmapColor().rgba()
+            colortable = [
+                QColor(0, 0, 0, 0).rgba(),
+                QColor(0, 0, 0, 0).rgba(),
+                object_color,
+            ]
             for i in range(256 - len(colortable)):
                 r, g, b = numpy.random.randint(0, 255), numpy.random.randint(0, 255), numpy.random.randint(0, 255)
                 colortable.append(QColor(r, g, b).rgba())
@@ -807,6 +812,7 @@ class CarvingGui(LabelingGui):
             )
             layer.visible = True
             layer.opacity = 0.3
+            self._segmentationLayer = layer
             layers.append(layer)
 
         # done
@@ -841,6 +847,7 @@ class CarvingGui(LabelingGui):
             layer.opacity = 0.5
             layer.colortableIsRandom = True
             self._doneSegmentationLayer = layer
+            layer.colorTableChanged.connect(self._onDoneSegmentationColortableChanged)
             layers.append(layer)
 
         # supervoxel
@@ -908,6 +915,22 @@ class CarvingGui(LabelingGui):
             layers.append(layer)
 
         return layers
+
+    def onPmapColorChanged(self):
+        """Sync the current segmentation's color (2D layer and 3D mesh) with the Object label's pmap color."""
+        if self._segmentationLayer is None:
+            return
+        table = list(self._segmentationLayer.colorTable)
+        table[2] = self.labelListData[1].pmapColor().rgba()  # 2 is the foreground index
+        self._segmentationLayer.colorTable = table
+        if self.render:
+            self._update_colors()
+
+    def _onDoneSegmentationColortableChanged(self):
+        """Sync the object browser and 3D colors with the "one color per object" layer (e.g. after randomizing)."""
+        self._doneSegmentationColortable = list(self._doneSegmentationLayer.colorTable)
+        if self.render:
+            self._update_colors()
 
 
 def human_sorted(items):
