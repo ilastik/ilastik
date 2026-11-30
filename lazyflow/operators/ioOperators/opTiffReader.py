@@ -216,20 +216,11 @@ class OpTiffReader(Operator):
 
     @staticmethod
     def _get_imagej_unit(ij_meta: Dict, key: str) -> str:
-        def handle_stringified_tuple(unit: str) -> str:
-            """
-            Necessary because sometimes FIJI units are stored as 1-item tuples,
-            and thus the unit needs to be extracted from the enveloping tuple syntax.
-            """
-            if len(unit) > 5 and unit.startswith("('") and unit.endswith("',)"):
-                return unit[2:-3]
-            return unit
-
-        def from_ascii(raw_string: str):
-            # necessary for nonstandard unit characters, e.g. mu
-            return raw_string.encode("ascii").decode("unicode_escape")
-
-        return from_ascii(handle_stringified_tuple((ij_meta.get(key, ""))))
+        unit = ij_meta.get(key, "")
+        # Fiji sometimes stores units as stringified 1-item tuples
+        if len(unit) > 5 and unit.startswith("('") and unit.endswith("',)"):
+            return unit[2:-3]
+        return unit
 
     def propagateDirty(self, slot, subindex, roi):
         if slot == self.Filepath:
