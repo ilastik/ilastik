@@ -213,9 +213,9 @@ class OpMultiArrayStacker(Operator):
             self.Output.meta.axistags.insert(axisindex, vigra.defaultAxistags(flag)[0])
             newshape.insert(axisindex, c)
             for key in ("ideal_blockshape", "max_blockshape"):
-                blockshape = self.Output.meta[key]
+                blockshape = getattr(self.Output.meta, key)
                 if blockshape is not None:
-                    self.Output.meta[key] = blockshape[:axisindex] + (1,) + blockshape[axisindex:]
+                    setattr(self.Output.meta, key, blockshape[:axisindex] + (1,) + blockshape[axisindex:])
         self.Output.meta.shape = tuple(newshape)
 
     def execute(self, slot, subindex, rroi, result):

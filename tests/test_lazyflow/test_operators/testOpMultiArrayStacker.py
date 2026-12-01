@@ -329,9 +329,13 @@ class TestAxisIndex(unittest.TestCase):
         for i in range(self.nc):
             piper = OpArrayPiper(graph=g)
             piper.Input.setValue(self.vol[..., i])
+            piper.Output.meta.ideal_blockshape = (20, 30, 40)
+            piper.Output.meta.max_blockshape = (50, 60, 70)
             op.Images[i].connect(piper.Output)
             pipers.append(piper)
 
+        assert op.Output.meta.ideal_blockshape == (1, 20, 30, 40)
+        assert op.Output.meta.max_blockshape == (1, 50, 60, 70)
         out = op.Output[...].wait()
         out = vigra.taggedView(out, axistags="cxyz").withAxes(*"xyzc")
         assert_array_equal(out, self.vol)
