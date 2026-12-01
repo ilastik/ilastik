@@ -261,11 +261,15 @@ def test_populate_raises_for_unexpected_object_center_dimension(
         label_op.Input.setValue({0: numpy.array([0.0, 1.0, 2.0])})
 
 
-@pytest.mark.parametrize("feature_variant", ["feature_op_2d", "feature_op_3d"])
-def test_delete_selected_objects_undo_redo(qtbot, request, feature_variant, graph):
+@pytest.mark.parametrize(
+    "feature_variant, axiskeys",
+    [("feature_op_2d", ["y", "x"]), ("feature_op_3d", ["z", "y", "x"])],
+    ids=["feature_op_2d", "feature_op_3d"],
+)
+def test_delete_selected_objects_undo_redo(qtbot, request, feature_variant, axiskeys, graph):
     store = OpObjectLabelStore(graph=graph)
     features = request.getfixturevalue(feature_variant)
-    explorer = ObjectLabelExplorerWidget(features.Output, store.Labels, axiskeys=["x", "y"])
+    explorer = ObjectLabelExplorerWidget(features.Output, store.Labels, axiskeys=axiskeys)
     qtbot.addWidget(explorer)
     store.Labels.setValue({0: numpy.array([0.0, 1.0, 1.0])})
     explorer.show()
@@ -309,8 +313,8 @@ def test_context_menu_delete(qtbot, request, label_op, gui_variant, selected_row
     if selected_row:
         table.selectAll()
     else:
-        table.selectRow(0)
-    expected = [table.item(row, 0).data(Qt.UserRole + 1) for row in (range(table.rowCount()) if selected_row else [1])]
+        table.selectRow(1)
+    expected = [table.item(row, 0).data(Qt.UserRole + 1) for row in (range(table.rowCount()) if selected_row else [0])]
     requests = []
     explorer.deleteRequested.connect(requests.append)
 
@@ -332,13 +336,13 @@ def test_context_menu_delete(qtbot, request, label_op, gui_variant, selected_row
                 menu.close()
 
     QTimer.singleShot(0, handle_menu)
-    position = table.visualItemRect(table.item(1, 0)).center()
+    position = table.visualItemRect(table.item(0, 0)).center()
     # The event's screen coordinate is authoritative; do not recalculate it
     # from widget geometry, which may change while selecting/navigating a row.
     event = QContextMenuEvent(QContextMenuEvent.Mouse, position, global_position)
     QApplication.sendEvent(table.viewport(), event)
     assert requests == ([expected] if delete else [])
-    assert {index.row() for index in table.selectionModel().selectedRows()} == ({0, 1} if selected_row else {1})
+    assert {index.row() for index in table.selectionModel().selectedRows()} == ({0, 1} if selected_row else {0})
     explorer.cleanup()
 
 
