@@ -89,6 +89,11 @@ def test_read_OpTiffReader(image_path, expected_meta, inputdata_dir):
         assert op.Output.meta.axis_units[axis] == unit
 
 
+@pytest.mark.parametrize("unit", [r"\u03BCm", "μm", r"('\u03BCm',)", "('μm',)"])
+def test_read_imagej_unicode_unit(unit):
+    assert OpTiffReader._get_imagej_unit({"unit": unit}, "unit") == "μm"
+
+
 @pytest.mark.parametrize(
     "axes, shape, resolutions, units",
     [

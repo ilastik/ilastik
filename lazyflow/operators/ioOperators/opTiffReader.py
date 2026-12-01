@@ -216,10 +216,13 @@ class OpTiffReader(Operator):
 
     @staticmethod
     def _get_imagej_unit(ij_meta: Dict, key: str) -> str:
-        unit = ij_meta.get(key, "")
+        unit: str = ij_meta.get(key, "")
         # Fiji sometimes stores units as stringified 1-item tuples
         if len(unit) > 5 and unit.startswith("('") and unit.endswith("',)"):
-            return unit[2:-3]
+            unit = unit[2:-3]
+        # tifffile versions before 2026.11.26 return ImageJ Unicode escapes as ASCII text
+        if unit.isascii() and "\\" in unit:
+            return unit.encode("ascii").decode("unicode_escape")
         return unit
 
     def propagateDirty(self, slot, subindex, roi):
