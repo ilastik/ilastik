@@ -296,9 +296,12 @@ class OpCarving(Operator):
         Clear labels currently drawn and loaded object if there is one
         """
         self._clearLabels()
-        self.Trigger.setDirty(slice(None))
+        if self._mst is not None:
+            self._mst.clearSegmentation()
         self._setCurrObjectName("")
         self._updateDoneSegmentation()
+        self.Segmentation.setDirty()
+        self.DoneSegmentation.setDirty()
         self._update_gui_flags()
 
     def restore_and_get_labels_for_object(self, name):
@@ -492,7 +495,6 @@ class OpCarving(Operator):
 
         self._dirtyObjects.add(name)
 
-        self._mst.clearSegmentation()
         self.clearCurrentLabelsAndObject()
 
     def getMaxUncertaintyPos(self, label):
