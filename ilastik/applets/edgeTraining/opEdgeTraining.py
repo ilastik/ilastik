@@ -241,6 +241,12 @@ class OpCreateRag(Operator):
         superpixels = vigra.taggedView(superpixels, self.Superpixels.meta.axistags)
         superpixels = superpixels.dropChannelAxis()
 
+        if superpixels.size == 0 or np.ptp(np.asarray(superpixels)) == 0:
+            raise ValueError(
+                "No superpixels to relate: the segmentation has fewer than two distinct labels. "
+                "Check the selected boundary channels and watershed threshold, or choose another superpixel segmentation."
+            )
+
         logger.info("Creating RAG...")
         result[0] = ilastikrag.Rag(superpixels)
 
