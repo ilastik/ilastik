@@ -432,6 +432,9 @@ class DataSelectionGui(QWidget):
             except DataSelectionGui.UserCancelledError:
                 pass
 
+        if not infos:
+            return
+
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             self.addLanes(infos, roleIndex=roleIndex, startingLaneNum=startingLaneNum)
