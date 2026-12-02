@@ -763,6 +763,10 @@ class PixelClassificationGui(LabelingGui):
             layer = self.createStandardLayerFromSlot(self.topLevelOperatorView.AutocontextInput)
             layer.name = "Autocontext Input"
             layer.visible = False
+            if isinstance(layer, GrayscaleLayer):
+                # Window leveling is for Raw Input. This auxiliary layer
+                # sits above it in the stack even when hidden.
+                layer.window_leveling = False
             layers.append(layer)
 
         return layers
