@@ -399,9 +399,9 @@ class DataSelectionGui(QWidget):
         self._viewerControlWidgetStack.setCurrentWidget(viewer.viewerControlWidget())
 
     def handleReplaceFile(self, roleIndex, startingLaneNum):
-        self.addFiles(roleIndex, startingLaneNum, confirm_replacement=True)
+        self.addFiles(roleIndex, startingLaneNum)
 
-    def addFiles(self, roleIndex, startingLaneNum=None, *, confirm_replacement=False):
+    def addFiles(self, roleIndex, startingLaneNum=None):
         """
         The user clicked the "Add File" button.
         Ask him to choose a file (or several) and add them to both
@@ -409,18 +409,6 @@ class DataSelectionGui(QWidget):
         """
         # Launch the "Open File" dialog
         paths = ImageFileDialog(self).getSelectedPaths()
-        if paths and confirm_replacement:
-            answer = QMessageBox.question(
-                self,
-                "Replace image?",
-                "Replacing an image keeps the lane's existing annotations and other settings. "
-                "To start without annotations, add the replacement as a new image instead.\n\n"
-                "Replace the image in this lane?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            if answer != QMessageBox.Yes:
-                return
         self.addFileNames(paths, startingLaneNum, roleIndex)
 
     def addFileNames(self, paths: Optional[List[Path]], startingLaneNum: Optional[int], roleIndex: int):
@@ -463,13 +451,34 @@ class DataSelectionGui(QWidget):
     def getInfoSlots(self, roleIndex: int):
         return [self.topLevelOperator.DatasetGroup[laneIndex][roleIndex] for laneIndex in range(self.getNumLanes())]
 
-    def addLanes(self, new_infos: List[DatasetInfo], roleIndex, startingLaneNum=None):
+    def _confirm_dataset_replacement(self, roleIndex, startingLaneNum, count):
+        if startingLaneNum in (None, -1):
+            return True
+        info_slots = self.getInfoSlots(roleIndex)[startingLaneNum : startingLaneNum + count]
+        if not any(slot.ready() for slot in info_slots):
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Replace image?",
+            "Replacing an image keeps the lane's existing annotations and other settings. "
+            "To start without annotations, add the replacement as a new image instead.\n\n"
+            "Continue replacing the selected image data?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return answer == QMessageBox.Yes
+
+    def addLanes(self, new_infos: List[DatasetInfo], roleIndex, startingLaneNum=None, *, replacement_confirmed=False):
         """
         Add the given filenames to both the GUI table and the top-level operator inputs.
         If startingLaneNum is None, the filenames will be *appended* to the role's list of files.
         """
         originalNumLanes = self.getNumLanes()
         startingLaneNum, endingLaneNum = self._determineLaneRange(new_infos, startingLaneNum)
+        if not replacement_confirmed and not self._confirm_dataset_replacement(
+            roleIndex, startingLaneNum, len(new_infos)
+        ):
+            return
         if originalNumLanes < endingLaneNum + 1:
             self.topLevelOperator.DatasetGroup.resize(endingLaneNum + 1)
         info_slots = self.getInfoSlots(roleIndex)[startingLaneNum : endingLaneNum + 1]
@@ -711,6 +720,8 @@ class DataSelectionGui(QWidget):
         stackDlg.exec_()
         if stackDlg.result() != QDialog.Accepted or not stackDlg.selectedFiles:
             return
+        if not self._confirm_dataset_replacement(roleIndex, laneIndex, 1):
+            return
 
         # FIXME: ask first if stack should be internalized to project file
         # also, check prefer_2d, size/volume and presence of 'z' to determine this
@@ -726,7 +737,7 @@ class DataSelectionGui(QWidget):
             )
         finally:
             self.parentApplet.busy = False
-        self.addLanes([internal_info], roleIndex, laneIndex)
+        self.addLanes([internal_info], roleIndex, laneIndex, replacement_confirmed=True)
 
     def handleClearDatasets(self, roleIndex, selectedRows):
         for row in selectedRows:
