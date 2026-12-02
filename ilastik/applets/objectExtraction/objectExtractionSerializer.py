@@ -133,6 +133,9 @@ class SerialObjectFeaturesSlot(SerialSlot):
 
 
 class ObjectExtractionSerializer(AppletSerializer):
+
+    version = "0.2"
+
     def __init__(self, operator: OpObjectExtraction, projectFileGroupName: str):
         slots = [
             SerialBlockSlot(
@@ -180,6 +183,8 @@ class ObjectExtractionSerializer(AppletSerializer):
 
 
 class ObjectExtractionFromLabelsSerializer(AppletSerializer):
+
+    version = 0.2
 
     @staticmethod
     def transform_to_h5(slot_val) -> npt.NDArray[numpy.uint32]:
