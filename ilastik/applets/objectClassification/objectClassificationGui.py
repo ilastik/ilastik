@@ -496,14 +496,13 @@ class ObjectClassificationGui(LabelingGui):
                 fakeimg = vigra.taggedView(fakeimg, "xy")
 
         for plugin_object in plugins:
-            availableFeatures = plugin_object.availableFeatures(fakeimg, fakelabels)
             plugin_name = plugin_object.plugin_info.name
-            if len(availableFeatures) > 0:
-                if plugin_name in list(self.applet._selectedFeatures.keys()):
-                    assert plugin_name in list(
-                        computedFeatures.keys()
-                    ), f"Object Classification: {plugin_name} not found in available (computed) object features: {computedFeatures}"
+            # A saved selection can refer to plugins with no features in this lane.
+            if plugin_name not in computedFeatures:
+                continue
+            availableFeatures = plugin_object.availableFeatures(fakeimg, fakelabels)
 
+            if len(availableFeatures) > 0:
                 if not plugin_name in selectedFeatures and plugin_name in self.applet._selectedFeatures:
                     selectedFeatures[plugin_name] = dict()
 
