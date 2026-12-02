@@ -399,9 +399,9 @@ class DataSelectionGui(QWidget):
         self._viewerControlWidgetStack.setCurrentWidget(viewer.viewerControlWidget())
 
     def handleReplaceFile(self, roleIndex, startingLaneNum):
-        self.addFiles(roleIndex, startingLaneNum)
+        self.addFiles(roleIndex, startingLaneNum, confirm_replacement=True)
 
-    def addFiles(self, roleIndex, startingLaneNum=None):
+    def addFiles(self, roleIndex, startingLaneNum=None, *, confirm_replacement=False):
         """
         The user clicked the "Add File" button.
         Ask him to choose a file (or several) and add them to both
@@ -409,6 +409,18 @@ class DataSelectionGui(QWidget):
         """
         # Launch the "Open File" dialog
         paths = ImageFileDialog(self).getSelectedPaths()
+        if paths and confirm_replacement:
+            answer = QMessageBox.question(
+                self,
+                "Replace image?",
+                "Replacing an image keeps the lane's existing annotations and other settings. "
+                "To start without annotations, add the replacement as a new image instead.\n\n"
+                "Replace the image in this lane?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
         self.addFileNames(paths, startingLaneNum, roleIndex)
 
     def addFileNames(self, paths: Optional[List[Path]], startingLaneNum: Optional[int], roleIndex: int):
