@@ -31,9 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 class FeatureSelectionSerializer(AppletSerializer):
-    """
-    Serializes the user's pixel feature selections to an ilastik v0.6 project file.
-    """
+    version = "0.2"
 
     def __init__(self, topLevelOperator, projectFileGroupName):
         super(FeatureSelectionSerializer, self).__init__(projectFileGroupName)
