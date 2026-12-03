@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 import unittest
 import pytest
+from qtpy.QtWidgets import QMessageBox
 
 from ilastik.applets.dataSelection.opDataSelection import (
     OpMultiLaneDataSelectionGroup,
@@ -34,6 +35,7 @@ from ilastik.applets.dataSelection.opDataSelection import (
 )
 from ilastik.applets.dataSelection.opDataSelection import ProjectInternalDatasetInfo, FilesystemDatasetInfo
 from ilastik.applets.dataSelection.dataSelectionSerializer import DataSelectionSerializer
+from ilastik.widgets.ImageFileDialog import ImageFileDialog
 
 
 import logging
@@ -102,3 +104,34 @@ def test06(serializer, internal_datasetinfo, empty_project_file, graph):
 
     assert operatorToLoad.Image[0].meta.shape == serializer.topLevelOperator.Image[0].meta.shape
     assert operatorToLoad.Image[0].meta.axistags == serializer.topLevelOperator.Image[0].meta.axistags
+
+def test_relocated_datasets_preselect_their_own_files(serializer, empty_project_file, tmp_path, monkeypatch):
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    files = [moved / name for name in ("first.npy", "second.npy")]
+
+    for index, filename in enumerate(files):
+        numpy.save(filename, numpy.full((3, 4), index, dtype=numpy.uint8))
+        info_group = empty_project_file.create_group(filename.stem)
+        info_group["__class__"] = b"FilesystemDatasetInfo"
+        info_group["filePath"] = str(tmp_path / "old" / filename.name).encode()
+        info_group["nickname"] = filename.stem.encode()
+        info_group["allowLabels"] = True
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(
+        "ilastik.widgets.ImageFileDialog.preferences.get", lambda *args: str(files[0])
+    )
+
+    def accept_default(dialog):
+        selected = dialog.selectedFiles()
+        assert len(selected) == 1
+        return [Path(selected[0])]
+
+    monkeypatch.setattr(ImageFileDialog, "getSelectedPaths", accept_default)
+    for filename in files:
+        info, dirty = serializer._readDatasetInfo(
+            empty_project_file[filename.stem], empty_project_file.filename, headless=False
+        )
+        assert dirty
+        assert Path(info.effective_path) == filename
