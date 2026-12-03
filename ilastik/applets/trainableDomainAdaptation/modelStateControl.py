@@ -32,7 +32,7 @@ logger = logging.getLogger(__file__)
 
 
 class BioImageModelCombo(QComboBox):
-    collections_url = "https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/collection.json"
+    collections_url = "https://livingobjects.ebi.ac.uk/public-datasets/bioimage.io/collection.json"
     _SELECT_FILE = object()
     _REMOVE_FILE = object()
 
