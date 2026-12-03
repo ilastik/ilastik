@@ -386,7 +386,7 @@ class ModelStateControl(QWidget):
         if len(model_info.outputs) != 1:
             checks.append(
                 {
-                    "reason": f"ilastik supports only models with one output tensor. Model expects {len(model_info.inputs)}"
+                    "reason": f"ilastik supports only models with one output tensor. Model expects {len(model_info.outputs)}"
                 }
             )
 
