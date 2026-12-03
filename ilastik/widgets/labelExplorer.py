@@ -20,6 +20,7 @@
 ###############################################################################
 from abc import ABCMeta
 import logging
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -28,6 +29,7 @@ from qtpy.QtCore import QEvent, Qt, QTimer, Signal
 from qtpy.QtGui import QPaintEvent, QShowEvent
 from qtpy.QtWidgets import (
     QAbstractItemView,
+    QLabel,
     QMenu,
     QStyledItemDelegate,
     QTableWidget,
@@ -80,6 +82,7 @@ class LabelExplorerBase(QWidget, metaclass=QABCMeta):
     # Should emit the position as a "tagged position"
     positionRequested = Signal(dict)
     deleteRequested = Signal(list)
+    count_title = "Labeled objects by class"
 
     @qabc.abstractmethod
     def initialize_table(self):
@@ -106,6 +109,7 @@ class LabelExplorerBase(QWidget, metaclass=QABCMeta):
         self._shown: bool = False
         # lookup label identifier to label display name, e.g. "0" -> "Foreground"
         self._lookup_table: dict[str, str] = {}
+        self._label_counts: Counter[str] = Counter()
         self._item_flags = Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemNeverHasChildren
         self._unsubscribe_fns: list[Callable[..., Any]] = []
 
@@ -124,6 +128,11 @@ class LabelExplorerBase(QWidget, metaclass=QABCMeta):
         """
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
+        self.labelCountsLabel = QLabel()
+        self.labelCountsLabel.setTextFormat(Qt.PlainText)
+        self.labelCountsLabel.setWordWrap(True)
+        self._update_count_label()
+        layout.addWidget(self.labelCountsLabel)
         self.tableWidget = QTableWidget()
         layout.addWidget(self.tableWidget)
         self.tableWidget.setColumnCount(len(self._display_axiskeys) + 1)
@@ -193,6 +202,17 @@ class LabelExplorerBase(QWidget, metaclass=QABCMeta):
     def setLookupTable(self, lookup_table: dict[str, str]):
         """Set dict to go from label id (usually a number) to label name"""
         self._lookup_table = lookup_table
+        self._update_count_label()
+
+    def _count_labels(self, annotation_anchors: list[AnnotationAnchor]) -> Counter[str]:
+        return Counter(str(anchor.label) for anchor in annotation_anchors)
+
+    def _update_count_label(self):
+        labels = dict.fromkeys((*self._lookup_table, *self._label_counts))
+        summary = ", ".join(
+            f"{self._lookup_table.get(label, label)}: {self._label_counts[label]}" for label in labels
+        )
+        self.labelCountsLabel.setText(f"{self.count_title}: {summary or '0'}")
 
     def paintEvent(self, a0: QPaintEvent) -> None:
         # Hack: Initialize new widget after lane removal
@@ -265,4 +285,6 @@ class LabelExplorerBase(QWidget, metaclass=QABCMeta):
             return
 
         anchors = self._populate_table(*args)
+        self._label_counts = self._count_labels(anchors)
+        self._update_count_label()
         self._update_table_data(anchors)

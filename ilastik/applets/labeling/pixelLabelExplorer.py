@@ -19,6 +19,7 @@
 #          http://ilastik.org/license.html
 ###############################################################################
 import logging
+from collections import Counter
 from contextlib import contextmanager
 from functools import partial
 from typing import Dict, List, Optional, Tuple
@@ -34,6 +35,7 @@ from lazyflow.request.request import Request, RequestPool
 from lazyflow.roi import getIntersectingBlocks, roiToSlice
 from lazyflow.rtype import SubRegion
 from lazyflow.slot import OutputSlot
+from lazyflow.utility import chunked_bincount
 from lazyflow.utility.timer import timeLogged
 
 from .connectBlockedLabels import Block, Neighborhood, SpatialAxesKeys, connect_regions, extract_annotations
@@ -58,6 +60,7 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
     """
 
     display_text = "Label Explorer"
+    count_title = "Labeled pixels by class"
 
     def __init__(
         self,
@@ -70,6 +73,7 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
         self._nonzero_blocks_slot = nonzero_blocks_slot
         self._label_slot = label_slot
         self._block_cache: Dict[Tuple[int, ...], Block] = {}
+        self._block_label_counts: dict[Tuple[int, ...], dict[str, int]] = {}
         self._neighborhood = (
             Neighborhood.SINGLE if getattr(self._label_slot.meta, "is_blocked_cache", False) else Neighborhood.NONE
         )
@@ -83,6 +87,13 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
 
     def _clear_blocking(self):
         self._block_cache = {}
+        self._block_label_counts.clear()
+
+    def _count_labels(self, annotation_anchors: list[AnnotationAnchor]) -> Counter[str]:
+        counts: Counter[str] = Counter()
+        for block_counts in self._block_label_counts.values():
+            counts.update(block_counts)
+        return counts
 
     def initialize_table(self):
         """
@@ -157,10 +168,14 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
             )
 
             if block_regions:
+                counts = chunked_bincount(labels_data)
+                self._block_label_counts[block.block_start] = {
+                    str(label): int(count) for label, count in enumerate(counts) if label and count
+                }
                 self._block_cache[block.block_start] = block
             else:
-                if block.block_start in self._block_cache:
-                    del self._block_cache[block.block_start]
+                self._block_label_counts.pop(block.block_start, None)
+                self._block_cache.pop(block.block_start, None)
 
         # only go through the overhead of a requestpool if there are many blocks to request
         if len(block_slicings) > 1:
