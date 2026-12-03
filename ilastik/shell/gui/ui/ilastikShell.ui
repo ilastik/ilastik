@@ -185,17 +185,42 @@
                  </property>
                 </spacer>
                </item>
-               <item>
-                <widget class="QLabel" name="websiteLinkLabel">
-                 <property name="text">
-                  <string notr="true">&lt;a href=&quot;https://www.ilastik.org&quot;&gt;www.ilastik.org&lt;/a&gt;</string>
-                 </property>
-                 <property name="alignment">
-                  <set>Qt::AlignCenter</set>
-                 </property>
-                 <property name="openExternalLinks">
-                  <bool>true</bool>
-                 </property>
+               <item alignment="Qt::AlignHCenter">
+                <widget class="QWidget" name="websiteLinkRow">
+                 <layout class="QHBoxLayout" name="websiteLinkLayout">
+                  <property name="leftMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="topMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="rightMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="bottomMargin">
+                   <number>0</number>
+                  </property>
+                  <item>
+                   <widget class="QLabel" name="websiteLinkIcon">
+                    <property name="pixmap">
+                     <pixmap>../icons/16x16/categories/applications-internet.png</pixmap>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="websiteLinkLabel">
+                    <property name="text">
+                     <string notr="true">&lt;a href=&quot;https://www.ilastik.org&quot;&gt;www.ilastik.org&lt;/a&gt;</string>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignCenter</set>
+                    </property>
+                    <property name="openExternalLinks">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
                 </widget>
                </item>
                <item>
@@ -214,17 +239,42 @@
                  </property>
                 </spacer>
                </item>
-               <item>
-                <widget class="QLabel" name="bskyLinkLabel">
-                 <property name="text">
-                  <string notr="true">&lt;a href=&quot;https://bsky.app/profile/ilastik-team.bsky.social&quot;&gt;@ilastik-team&lt;/a&gt;</string>
-                 </property>
-                 <property name="alignment">
-                  <set>Qt::AlignCenter</set>
-                 </property>
-                 <property name="openExternalLinks">
-                  <bool>true</bool>
-                 </property>
+               <item alignment="Qt::AlignHCenter">
+                <widget class="QWidget" name="bskyLinkRow">
+                 <layout class="QHBoxLayout" name="bskyLinkLayout">
+                  <property name="leftMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="topMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="rightMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="bottomMargin">
+                   <number>0</number>
+                  </property>
+                  <item>
+                   <widget class="QLabel" name="bskyLinkIcon">
+                    <property name="pixmap">
+                     <pixmap>../icons/16x16/places/network-workgroup.png</pixmap>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="bskyLinkLabel">
+                    <property name="text">
+                     <string notr="true">&lt;a href=&quot;https://bsky.app/profile/ilastik-team.bsky.social&quot;&gt;@ilastik-team&lt;/a&gt;</string>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignCenter</set>
+                    </property>
+                    <property name="openExternalLinks">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
                 </widget>
                </item>
                <item>
@@ -243,17 +293,96 @@
                  </property>
                 </spacer>
                </item>
+               <item alignment="Qt::AlignHCenter">
+                <widget class="QWidget" name="forumLinkRow">
+                 <layout class="QHBoxLayout" name="forumLinkLayout">
+                  <property name="leftMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="topMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="rightMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="bottomMargin">
+                   <number>0</number>
+                  </property>
+                  <item>
+                   <widget class="QLabel" name="forumLinkIcon">
+                    <property name="pixmap">
+                     <pixmap>../icons/16x16/apps/system-users.png</pixmap>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="forumLinkLabel">
+                    <property name="text">
+                     <string>&lt;a href=&quot;https://forum.image.sc/tags/ilastik&quot;&gt;Get in Touch&lt;/a&gt;</string>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignCenter</set>
+                    </property>
+                    <property name="openExternalLinks">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
                <item>
-                <widget class="QLabel" name="forumLinkLabel">
-                 <property name="text">
-                  <string>&lt;a href=&quot;https://forum.image.sc/tags/ilastik&quot;&gt;Get in Touch&lt;/a&gt;</string>
+                <spacer name="videoLinkSpacer">
+                 <property name="orientation">
+                  <enum>Qt::Vertical</enum>
                  </property>
-                 <property name="alignment">
-                  <set>Qt::AlignCenter</set>
+                 <property name="sizeType">
+                  <enum>QSizePolicy::Fixed</enum>
                  </property>
-                 <property name="openExternalLinks">
-                  <bool>true</bool>
+                 <property name="sizeHint" stdset="0">
+                  <size>
+                   <width>0</width>
+                   <height>16</height>
+                  </size>
                  </property>
+                </spacer>
+               </item>
+               <item alignment="Qt::AlignHCenter">
+                <widget class="QWidget" name="youtubeLinkRow">
+                 <layout class="QHBoxLayout" name="youtubeLinkLayout">
+                  <property name="leftMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="topMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="rightMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="bottomMargin">
+                   <number>0</number>
+                  </property>
+                  <item>
+                   <widget class="QLabel" name="youtubeLinkIcon">
+                    <property name="pixmap">
+                     <pixmap>../icons/16x16/actions/media-playback-start.png</pixmap>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="youtubeLinkLabel">
+                    <property name="text">
+                     <string>&lt;a href=&quot;https://www.youtube.com/channel/UC2Z3En46IwfxbRXhI3OsDaQ&quot;&gt;Video tutorials&lt;/a&gt;</string>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignCenter</set>
+                    </property>
+                    <property name="openExternalLinks">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
                 </widget>
                </item>
                <item>
