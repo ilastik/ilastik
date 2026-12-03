@@ -756,7 +756,7 @@ class DataSelectionGui(QWidget):
         preferences.set(PREFERENCES_GROUP, RECENT_URIS_KEY, [uri] + history[:9])
 
         info = self.instantiate_dataset_info(url=uri, role=roleIndex)
-        assert isinstance(info, MultiscaleUrlDatasetInfo)
+        assert info.scales
 
         is_not_new_lane = laneIndex > -1
         if is_not_new_lane:
