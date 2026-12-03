@@ -193,9 +193,15 @@ def test_label_pixel_counts_follow_annotations(qtbot, gui_variant, request):
 
 
 def test_object_explorer_counts_current_labels(qtbot):
+    dirty_callbacks = []
+
+    def notify_dirty(callback):
+        dirty_callbacks.append(callback)
+        return lambda: dirty_callbacks.remove(callback)
+
     labels = SimpleNamespace(
         value={0: numpy.asarray([0, 1, 2]), 1: numpy.asarray([0, 1, 0])},
-        notifyDirty=lambda callback: lambda: None,
+        notifyDirty=notify_dirty,
     )
 
     def features(timepoints):
@@ -212,8 +218,16 @@ def test_object_explorer_counts_current_labels(qtbot):
     assert explorer.labelCountsLabel.text() == "Labeled objects by class: Foreground: 2, Background: 1"
 
     labels.value[1] = numpy.asarray([0, 0, 2])
-    explorer.populate_table()
+    dirty_callbacks[0](labels, None)
     assert explorer.labelCountsLabel.text() == "Labeled objects by class: Foreground: 1, Background: 2"
+
+    explorer.hide()
+    explorer.sync_state()
+    labels.value[0] = numpy.zeros(3, dtype=int)
+    dirty_callbacks[0](labels, None)
+    explorer.show()
+    qtbot.waitExposed(explorer)
+    assert explorer.labelCountsLabel.text() == "Labeled objects by class: Foreground: 0, Background: 1"
 
 
 def test_delete_labels_empty_table_non_blocked(
@@ -268,6 +282,8 @@ def test_delete_labels_empty_table_blocked(
         assert wrapped_populate_table.call_count == 3
         assert label_explorer.tableWidget.rowCount() == 2
 
+        label_explorer.setLookupTable({"1": "Foreground", "2": "Background"})
+        assert label_explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 7, Background: 7"
         # delete labels of val 1
         label_pipeline_blocked.clearLabel(1)
         # again a 2 increment of the counter, as clearing touches two blocks
@@ -275,6 +291,7 @@ def test_delete_labels_empty_table_blocked(
         assert len(label_explorer._block_cache) == 2
         assert label_explorer.tableWidget.rowCount() == 1
 
+        assert label_explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 0, Background: 7"
         # delete labels of val 2, but this time go via the slot method
         label_pipeline_blocked.deleteLabel.setValue(2)
         label_pipeline_blocked.deleteLabel.setValue(-1)
