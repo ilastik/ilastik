@@ -94,11 +94,11 @@ def import_labeling_layer(labelingSlots: "LabelingSlots", parent_widget=None):
         #     User-specified axisorder    labelInput.meta.axistags
         opImport.FilePath.setValue(fileNames[0] if len(fileNames) == 1 else os.path.pathsep.join(fileNames))
         assert opImport.Output.ready()
-        if numpy.issubdtype(opImport.Output.meta.dtype, numpy.floating):
+        if not numpy.issubdtype(opImport.Output.meta.dtype, numpy.unsignedinteger):
             QMessageBox.warning(
                 parent_widget,
                 "Invalid label image",
-                "Floating-point images cannot be imported as labels. Export the labels with an integer data type.",
+                "Label images must use an unsigned integer data type, such as uint8.",
             )
             return
 
