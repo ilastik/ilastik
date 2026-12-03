@@ -287,7 +287,9 @@ class DataSelectionSerializer(AppletSerializer):
                 )
                 if should_repair == QMessageBox.No:
                     raise e
-                paths = ImageFileDialog(None).getSelectedPaths()
+                dialog = ImageFileDialog(None)
+                dialog.selectFile(PathComponents(missing_path).filename)
+                paths = dialog.getSelectedPaths()
                 if not paths:
                     raise e
                 dirty = True
