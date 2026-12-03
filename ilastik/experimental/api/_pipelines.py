@@ -114,7 +114,7 @@ class PixelClassificationPipeline:
 
     def get_probabilities(self, raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         """
-        Get pixel probability map from pipeline.
+        Get pixel probability map from pipeline. The output channel axis is last.
 
         Args:
             raw_data: image with same dimensionality as in the trained project file
@@ -253,7 +253,7 @@ class AutocontextPipeline:
 
     def get_probabilities_stage_1(self, raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         """
-        Get pixel probability map from pipeline.
+        Get pixel probability map from pipeline. The output channel axis is last.
 
         Args:
             raw_data: image with same dimensionality as in the trained project file
@@ -262,7 +262,7 @@ class AutocontextPipeline:
 
     def get_probabilities_stage_2(self, raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         """
-        Get pixel probability map from pipeline.
+        Get pixel probability map from pipeline. The output channel axis is last.
 
         Args:
             raw_data: image with same dimensionality as in the trained project file
@@ -270,7 +270,7 @@ class AutocontextPipeline:
         return self._get_probabilities(raw_data, stage=2)
 
 
-def ensure_channel_axis(axis_order):
+def ensure_channel_axis(axis_order: str) -> str:
     # Classifier operators require channels on the last axis.
     return axis_order.replace("c", "") + "c"
 
