@@ -1,9 +1,11 @@
+import h5py
 import imageio.v3 as iio
 import numpy as np
 import pytest
 import xarray
 from pydantic import ValidationError
 
+from ilastik.experimental import parser
 from ilastik.experimental.api import AutocontextPipeline, PixelClassificationPipeline, from_project_file
 
 from ..types import ApiTestDataLookup, Dataset, TestData, TestProjects
@@ -48,6 +50,23 @@ def _load_as_xarray(dataset: Dataset):
 
 
 class TestIlastikApiPixelClassification:
+
+    def test_predict_project_with_non_final_channel_axis(self, test_data_lookup):
+        path = test_data_lookup.find_project(TestProjects.PIXEL_CLASS_3D)
+        data = _load_as_xarray(test_data_lookup.find_dataset(TestData.DATA_1_CHANNEL_3D))
+        with h5py.File(path, "r") as file:
+            project = parser.PixelClassificationProject.model_validate(file)
+
+        expected = PixelClassificationPipeline(project).get_probabilities(data)
+        raw_info = next(reversed(project.input_data.infos.values()))[project.input_data.role_names[0]]
+        original_tags = {axis.key: axis for axis in raw_info.axistags}
+        original_sizes = dict(zip(original_tags, raw_info.shape))
+        raw_info.axistags = [original_tags[key] for key in "zcyx"]
+        raw_info.shape = tuple(original_sizes[key] for key in "zcyx")
+
+        prediction = PixelClassificationPipeline(project).get_probabilities(data.transpose(*"zcyx"))
+        assert prediction.dims == expected.dims == tuple("zyxc")
+        np.testing.assert_array_equal(prediction, expected)
 
     @pytest.mark.parametrize(
         "input_, proj",

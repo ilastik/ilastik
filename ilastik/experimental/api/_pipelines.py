@@ -271,9 +271,8 @@ class AutocontextPipeline:
 
 
 def ensure_channel_axis(axis_order):
-    if "c" not in axis_order:
-        return axis_order + "c"
-    return axis_order
+    # Classifier operators require channels on the last axis.
+    return axis_order.replace("c", "") + "c"
 
 
 def from_project_file(path) -> PixelClassificationPipeline:
