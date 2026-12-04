@@ -32,7 +32,14 @@ logger = logging.getLogger(__file__)
 
 
 class BioImageModelCombo(QComboBox):
-    collections_url = "https://livingobjects.ebi.ac.uk/public-datasets/bioimage.io/collection.json"
+    collections_url = "https://bioimage-io.github.io/collection/index.json"
+    _TDA_MODEL_LABELS = {
+        "hiding-blowfish": "EM Mitos 2D",
+        "dazzling-crab": "EM Mitos 2D (2)",
+        "independent-shrimp": "EM Mitos 3D",
+        "amiable-crocodile": "EM Boundaries 2D",
+        "determined-chipmunk": "EM Boundaries 3D",
+    }
     _SELECT_FILE = object()
     _REMOVE_FILE = object()
 
@@ -48,11 +55,11 @@ class BioImageModelCombo(QComboBox):
 
     def getModelSource(self):
         idx = self.currentIndex()
-        data = self.itemData(idx)
-        if data == BioImageModelCombo._SELECT_FILE:
+        item_id = self.itemData(idx)
+        if item_id == BioImageModelCombo._SELECT_FILE:
             return ""
-        if data:
-            return data["id"]
+        if item_id:
+            return item_id
 
     def clear(self):
         super().clear()
@@ -79,14 +86,13 @@ class BioImageModelCombo(QComboBox):
             self.modelOpenFromFile.emit()
 
     def setModelDataAvailableState(self, model_source, model_info):
-        idx = self.findText(model_info.name)
+        idx = self.findData(model_source)
         if idx == -1:
-            # from file
             with silent_qobject(self) as silent_self:
-                silent_self.insertItem(1, model_info.name, model_info)
+                silent_self.insertItem(1, model_info.name, model_source)
             idx = 1
 
-        self.setCurrentText(self.itemText(idx))
+        self.setCurrentIndex(idx)
 
         model = self.model()
         assert model
@@ -103,24 +109,28 @@ class BioImageModelCombo(QComboBox):
         self.setEnabled(False)
 
     def refresh(self):
-        # do this in the background, indicate busyness
-        resp = requests.get(self.collections_url)
-
         self.clear()
 
-        if resp.status_code != 200:
-            self.addItem("error fetching model list", {})
-            logger.error(f"Error fetching model list from {self.collections_url}: {resp.status_code=}")
-            return
+        try:
+            response = requests.get(self.collections_url, timeout=10)
+            response.raise_for_status()
+            available_ids = {item["id"] for item in response.json()["items"] if item["type"] == "model"}
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            logger.warning(
+                f"Could not load BioImage.IO model index from {self.collections_url=}: {exc}. Falling back to saved list."
+            )
+            available_ids = set(self._TDA_MODEL_LABELS.keys())
 
-        BIOIMAGEIO_COLLECTION = resp.json()
-
-        self.addItem("choose model..", {})
-        self.insertSeparator(1)
-
-        for model in BIOIMAGEIO_COLLECTION["collection"]:
-            if "shallow2deep" in model["tags"]:
-                self.addItem(model["name"], model)
+        self.addItem("choose model..")
+        available_models = [
+            (model_id, label)
+            for model_id, label in self._TDA_MODEL_LABELS.items()
+            if model_id in available_ids or f"bioimage-io/{model_id}" in available_ids
+        ]
+        if available_models:
+            self.insertSeparator(self.count())
+            for model_id, label in available_models:
+                self.addItem(label, model_id)
 
         self.insertSeparator(self.count())
         self.addItem("select file", BioImageModelCombo._SELECT_FILE)
