@@ -88,6 +88,7 @@ class PixelClassificationPipeline:
     def __init__(self, project: parser.PixelClassificationProject):
         self._num_spatial_dims = len(project.input_data.spatial_axes)
         self._num_channels = project.input_data.num_channels
+        self._num_output_channels = max(project.classifier.label_count, 1)
 
         graph = Graph()
         self._reorder_op = OpReorderAxes(graph=graph, AxisOrder=ensure_channel_axis(project.input_data.axis_order))
@@ -104,6 +105,16 @@ class PixelClassificationPipeline:
         self._predict_op.Classifier.meta.classifier_factory = project.classifier.classifier_factory
         self._predict_op.Image.connect(self._feature_sel_op.OutputImage)
         self._predict_op.LabelsCount.setValue(project.classifier.label_count)
+
+    @property
+    def num_input_channels(self) -> int:
+        """Number of channels expected in the raw input image."""
+        return self._num_channels
+
+    @property
+    def num_output_channels(self) -> int:
+        """Number of channels in the probability map."""
+        return self._num_output_channels
 
     def predict(self, data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         warnings.warn(
@@ -177,6 +188,8 @@ class AutocontextPipeline:
     def __init__(self, project: parser.AutocontextProject):
         self._num_spatial_dims = len(project.input_data.spatial_axes)
         self._num_channels = project.input_data.num_channels
+        self._num_output_channels_stage_1 = max(project.classifier_stage1.label_count, 1)
+        self._num_output_channels_stage_2 = max(project.classifier_stage2.label_count, 1)
 
         graph = Graph()
         self._reorder_op = OpReorderAxes(graph=graph, AxisOrder=ensure_channel_axis(project.input_data.axis_order))
@@ -217,6 +230,21 @@ class AutocontextPipeline:
         self._predict_op_stage2.Classifier.meta.classifier_factory = project.classifier_stage2.classifier_factory
         self._predict_op_stage2.Image.connect(self._feature_sel_op_stage2.OutputImage)
         self._predict_op_stage2.LabelsCount.setValue(project.classifier_stage2.label_count)
+
+    @property
+    def num_input_channels(self) -> int:
+        """Number of channels expected in the raw input image."""
+        return self._num_channels
+
+    @property
+    def num_output_channels_stage_1(self) -> int:
+        """Number of channels in the stage 1 probability map."""
+        return self._num_output_channels_stage_1
+
+    @property
+    def num_output_channels_stage_2(self) -> int:
+        """Number of channels in the stage 2 probability map."""
+        return self._num_output_channels_stage_2
 
     def _get_probabilities(self, raw_data: Union[vigra.VigraArray, xarray.DataArray], stage: Literal[1, 2]):
         raw_data = as_vigra_array(raw_data)
