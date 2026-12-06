@@ -195,8 +195,10 @@ class CarvingSerializer(AppletSerializer):
                     numpy.newaxis, :, :, :, numpy.newaxis
                 ]
                 logger.info("restored seeds")
-
-            opCarving._updateDoneSegmentation()
+                opCarving._updateDoneSegmentation()
+            else:
+                # An older preprocessing graph may contain a segmentation with no current seeds.
+                opCarving.clearCurrentLabelsAndObject()
 
     def isDirty(self):
         for index, innerOp in enumerate(self._o.innerOperators):
