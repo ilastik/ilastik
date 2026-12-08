@@ -46,6 +46,7 @@ from qtpy.QtWidgets import (
     QSpinBox,
     QLabel,
     QProgressDialog,
+    QMessageBox,
     QApplication,
 )
 
@@ -93,6 +94,13 @@ def import_labeling_layer(labelingSlots: "LabelingSlots", parent_widget=None):
         #     User-specified axisorder    labelInput.meta.axistags
         opImport.FilePath.setValue(fileNames[0] if len(fileNames) == 1 else os.path.pathsep.join(fileNames))
         assert opImport.Output.ready()
+        if not numpy.issubdtype(opImport.Output.meta.dtype, numpy.unsignedinteger):
+            QMessageBox.warning(
+                parent_widget,
+                "Invalid label image",
+                "Label images must use an unsigned integer data type, such as uint8.",
+            )
+            return
 
         maxLabels = len(labelingSlots.labelNames.value)
 
