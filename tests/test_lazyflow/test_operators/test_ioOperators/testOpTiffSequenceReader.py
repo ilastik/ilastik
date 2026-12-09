@@ -1,8 +1,11 @@
 import contextlib
+import os
 import tempfile
 import shutil
 
 import numpy
+import pytest
+import tifffile
 
 from lazyflow.graph import Graph
 from lazyflow.operators.ioOperators import OpTiffSequenceReader
@@ -17,6 +20,32 @@ def tempdir():
 
 
 class TestOpTiffReader(object):
+    @pytest.mark.parametrize("single_first", [True, False])
+    def test_stack_mixed_channel_counts(self, tmp_path, single_first):
+        single = numpy.arange(12, dtype=numpy.uint16).reshape(3, 4)
+        multiple = numpy.arange(12, 36, dtype=numpy.uint16).reshape(3, 4, 2)
+        single_path = tmp_path / "single.tiff"
+        multiple_path = tmp_path / "multiple.tiff"
+        tifffile.imwrite(single_path, single, photometric="minisblack")
+        tifffile.imwrite(multiple_path, multiple, photometric="minisblack", planarconfig="contig", extrasamples=(0,))
+
+        paths = [single_path, multiple_path]
+        arrays = [single[..., None], multiple]
+        if not single_first:
+            paths.reverse()
+            arrays.reverse()
+        expected = numpy.concatenate(arrays, axis=2)
+
+        op = OpTiffSequenceReader(graph=Graph())
+        try:
+            op.SequenceAxis.setValue("c")
+            op.GlobString.setValue(os.pathsep.join(map(str, paths)))
+            assert op.Output.meta.getAxisKeys() == list("yxc")
+            assert op.Output.meta.shape == expected.shape
+            numpy.testing.assert_array_equal(op.Output[:].wait(), expected)
+        finally:
+            op.cleanUp()
+
     def test_2d_along_z(self):
         data = numpy.random.randint(0, 255, (20, 100, 200, 3)).astype(numpy.uint8)
         expected_axistags = vigra.AxisTags(

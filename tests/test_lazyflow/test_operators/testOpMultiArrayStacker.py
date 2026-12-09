@@ -329,9 +329,13 @@ class TestAxisIndex(unittest.TestCase):
         for i in range(self.nc):
             piper = OpArrayPiper(graph=g)
             piper.Input.setValue(self.vol[..., i])
+            piper.Output.meta.ideal_blockshape = (20, 30, 40)
+            piper.Output.meta.max_blockshape = (50, 60, 70)
             op.Images[i].connect(piper.Output)
             pipers.append(piper)
 
+        assert op.Output.meta.ideal_blockshape == (1, 20, 30, 40)
+        assert op.Output.meta.max_blockshape == (1, 50, 60, 70)
         out = op.Output[...].wait()
         out = vigra.taggedView(out, axistags="cxyz").withAxes(*"xyzc")
         assert_array_equal(out, self.vol)
@@ -355,6 +359,28 @@ class TestOpMultiArrayStacker(unittest.TestCase):
         vol = numpy.zeros((100, 200, 2))
         vol = vigra.taggedView(vol, axistags="xyz")
         self.vol = vol
+
+    def testMixedChannelAxis(self):
+        single = vigra.taggedView(numpy.arange(12, dtype=numpy.uint16).reshape(3, 4), "yx")
+        multiple = vigra.taggedView(numpy.arange(12, 36, dtype=numpy.uint16).reshape(3, 4, 2), "yxc")
+        for inputs in ((single, multiple), (multiple, single)):
+            with self.subTest(input_axes=[image.axistags for image in inputs]):
+                op = OpMultiArrayStacker(graph=self.g)
+                op.AxisFlag.setValue("c")
+                op.AxisIndex.setValue(0)
+                op.Images.resize(len(inputs))
+                for slot, image in zip(op.Images, inputs):
+                    piper = OpArrayPiper(graph=self.g)
+                    piper.Input.setValue(image)
+                    slot.connect(piper.Output)
+
+                expected = numpy.concatenate(
+                    [numpy.asarray(image.withAxes("y", "x", "c")) for image in inputs], axis=2
+                )
+                assert op.Output.meta.getAxisKeys() == list("yxc")
+                assert op.Output.meta.shape == expected.shape
+                assert_array_equal(op.Output[:, :, 1:].wait(), expected[:, :, 1:])
+                assert_array_equal(op.Output[:].wait(), expected)
 
     def testSimpleUsage(self):
         n = self.vol.shape[2]

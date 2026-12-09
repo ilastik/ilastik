@@ -185,55 +185,38 @@ class OpMultiArrayStacker(Operator):
         self.setRightShape()
 
     def setRightShape(self):
-        c = 0
-        flag = self.inputs["AxisFlag"].value
         self.intervals = []
+        if not len(self.Images):
+            self.Output.meta.shape = None
+            return
 
-        inTagKeys = []
-
-        for inSlot in self.inputs["Images"]:
-            inTagKeys = [ax.key for ax in inSlot.meta.axistags]
-            if inSlot.upstream_slot is not None:
-                self.Output.meta.assignFrom(inSlot.meta)
-
-                outTagKeys = [ax.key for ax in self.outputs["Output"].meta.axistags]
-
-                if not flag in outTagKeys:
-                    if self.AxisIndex.ready():
-                        axisindex = self.AxisIndex.value
-                    else:
-                        axisindex = len(outTagKeys)
-                    self.outputs["Output"].meta.axistags.insert(axisindex, vigra.defaultAxistags(flag)[0])
-
-                old_c = c
-                if flag in inTagKeys:
-                    c += inSlot.meta.shape[inSlot.meta.axistags.index(flag)]
-                else:
-                    c += 1
-                self.intervals.append((old_c, c))
-
-        if len(self.inputs["Images"]) > 0:
-            newshape = list(self.inputs["Images"][0].meta.shape)
-            if flag in inTagKeys:
-                # here we assume that all axis are present
-                axisindex = self.Output.meta.axistags.index(flag)
-                newshape[axisindex] = c
+        flag = self.AxisFlag.value
+        c = 0
+        reference_meta = self.Images[-1].meta
+        for image in self.Images:
+            old_c = c
+            if flag in image.meta.getAxisKeys():
+                # Keep the position of the stacking axis when an input already has it.
+                reference_meta = image.meta
+                c += image.meta.shape[image.meta.axistags.index(flag)]
             else:
-                # FIXME axisindex is not necessarily defined yet (try setValue on subslot)
-                newshape.insert(axisindex, c)
-                ideal_blockshape = self.Output.meta.ideal_blockshape
-                if ideal_blockshape is not None:
-                    ideal_blockshape = ideal_blockshape[:axisindex] + (1,) + ideal_blockshape[axisindex:]
-                    self.Output.meta.ideal_blockshape = ideal_blockshape
+                c += 1
+            self.intervals.append((old_c, c))
 
-                max_blockshape = self.Output.meta.max_blockshape
-                if max_blockshape is not None:
-                    max_blockshape = max_blockshape[:axisindex] + (1,) + max_blockshape[axisindex:]
-                    self.Output.meta.max_blockshape = max_blockshape
-
-            self.outputs["Output"].meta.shape = tuple(newshape)
+        self.Output.meta.assignFrom(reference_meta)
+        newshape = list(reference_meta.shape)
+        if flag in reference_meta.getAxisKeys():
+            axisindex = self.Output.meta.axistags.index(flag)
+            newshape[axisindex] = c
         else:
-            self.outputs["Output"].meta.shape = None
+            axisindex = self.AxisIndex.value if self.AxisIndex.ready() else len(newshape)
+            self.Output.meta.axistags.insert(axisindex, vigra.defaultAxistags(flag)[0])
+            newshape.insert(axisindex, c)
+            for key in ("ideal_blockshape", "max_blockshape"):
+                blockshape = getattr(self.Output.meta, key)
+                if blockshape is not None:
+                    setattr(self.Output.meta, key, blockshape[:axisindex] + (1,) + blockshape[axisindex:])
+        self.Output.meta.shape = tuple(newshape)
 
     def execute(self, slot, subindex, rroi, result):
         key = roiToSlice(rroi.start, rroi.stop)
