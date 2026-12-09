@@ -19,8 +19,10 @@
 #          http://ilastik.org/license.html
 ###############################################################################
 import logging
+from collections import Counter
 from contextlib import contextmanager
 from functools import partial
+from threading import Lock
 from typing import Dict, List, Optional, Tuple
 
 import numpy
@@ -34,6 +36,7 @@ from lazyflow.request.request import Request, RequestPool
 from lazyflow.roi import getIntersectingBlocks, roiToSlice
 from lazyflow.rtype import SubRegion
 from lazyflow.slot import OutputSlot
+from lazyflow.utility import chunked_bincount
 from lazyflow.utility.timer import timeLogged
 
 from .connectBlockedLabels import Block, Neighborhood, SpatialAxesKeys, connect_regions, extract_annotations
@@ -58,6 +61,7 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
     """
 
     display_text = "Label Explorer"
+    count_title = "Labeled pixels by class"
 
     def __init__(
         self,
@@ -70,6 +74,8 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
         self._nonzero_blocks_slot = nonzero_blocks_slot
         self._label_slot = label_slot
         self._block_cache: Dict[Tuple[int, ...], Block] = {}
+        self._block_label_counts: dict[Tuple[int, ...], dict[str, int]] = {}
+        self._block_cache_lock = Lock()
         self._neighborhood = (
             Neighborhood.SINGLE if getattr(self._label_slot.meta, "is_blocked_cache", False) else Neighborhood.NONE
         )
@@ -82,7 +88,16 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
         self.add_unsubscribe_fn(label_slot.notifyDirty(self.update_table))
 
     def _clear_blocking(self):
-        self._block_cache = {}
+        with self._block_cache_lock:
+            self._block_cache = {}
+            self._block_label_counts.clear()
+
+    def _count_labels(self, annotation_anchors: list[AnnotationAnchor]) -> Counter[str]:
+        counts: Counter[str] = Counter()
+        with self._block_cache_lock:
+            for block_counts in self._block_label_counts.values():
+                counts.update(block_counts)
+        return counts
 
     def initialize_table(self):
         """
@@ -157,10 +172,15 @@ class PixelLabelExplorerWidget(LabelExplorerBase):
             )
 
             if block_regions:
-                self._block_cache[block.block_start] = block
+                counts = chunked_bincount(labels_data)
+                label_counts = {str(label): int(count) for label, count in enumerate(counts) if label and count}
+                with self._block_cache_lock:
+                    self._block_label_counts[block.block_start] = label_counts
+                    self._block_cache[block.block_start] = block
             else:
-                if block.block_start in self._block_cache:
-                    del self._block_cache[block.block_start]
+                with self._block_cache_lock:
+                    self._block_label_counts.pop(block.block_start, None)
+                    self._block_cache.pop(block.block_start, None)
 
         # only go through the overhead of a requestpool if there are many blocks to request
         if len(block_slicings) > 1:

@@ -34,6 +34,7 @@ from volumina.api import LazyflowSinkSource
 from ilastik.applets.labeling.connectBlockedLabels import Neighborhood
 from ilastik.applets.labeling.labelingGui import LabelingGui
 from ilastik.applets.labeling.pixelLabelExplorer import PixelLabelExplorerWidget
+from ilastik.applets.objectClassification.objectLabelExplorer import ObjectLabelExplorerWidget, default_features_key
 from lazyflow.operators.opArrayPiper import OpArrayPiper
 from lazyflow.operators.opCompressedUserLabelArray import OpCompressedUserLabelArray
 from lazyflow.operators.opDenseLabelArray import OpDenseLabelArray
@@ -173,6 +174,62 @@ def test_no_update_on_update_when_not_shown(
         wrapped_populate_table.assert_called_once()
 
 
+@pytest.mark.parametrize("gui_variant", ["label_explorer_blocked", "label_explorer_non_blocked"])
+def test_label_pixel_counts_follow_annotations(qtbot, gui_variant, request):
+    label_input, explorer = request.getfixturevalue(gui_variant)
+    explorer.setLookupTable({"1": "Foreground", "2": "Background"})
+    explorer.show()
+    qtbot.waitExposed(explorer)
+    assert explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 0, Background: 0"
+
+    label_input[0:1, 0:1, 0:7, 0:1] = numpy.ones((1, 1, 7, 1), dtype="uint8")
+    label_input[0:1, 1:2, 2:5, 0:1] = numpy.full((1, 1, 3, 1), 2, dtype="uint8")
+    assert explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 7, Background: 3"
+
+    label_input[0:1, 0:1, 0:2, 0:1] = numpy.full((1, 1, 2, 1), 2, dtype="uint8")
+    assert explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 5, Background: 5"
+    explorer.setLookupTable({"1": "Cell", "2": "Background"})
+    assert explorer.labelCountsLabel.text() == "Labeled pixels by class: Cell: 5, Background: 5"
+
+
+def test_object_explorer_counts_current_labels(qtbot):
+    dirty_callbacks = []
+
+    def notify_dirty(callback):
+        dirty_callbacks.append(callback)
+        return lambda: dirty_callbacks.remove(callback)
+
+    labels = SimpleNamespace(
+        value={0: numpy.asarray([0, 1, 2]), 1: numpy.asarray([0, 1, 0])},
+        notifyDirty=notify_dirty,
+    )
+
+    def features(timepoints):
+        centers = numpy.asarray([[0, 0], [2, 3], [4, 5]], dtype=numpy.float64)
+        return SimpleNamespace(
+            wait=lambda: {time: {default_features_key: {"RegionCenter": centers}} for time in timepoints}
+        )
+
+    explorer = ObjectLabelExplorerWidget(features, labels, ["t", "x", "y"])
+    qtbot.addWidget(explorer)
+    explorer.setLookupTable({"1": "Foreground", "2": "Background"})
+    explorer.show()
+    qtbot.waitExposed(explorer)
+    assert explorer.labelCountsLabel.text() == "Labeled objects by class: Foreground: 2, Background: 1"
+
+    labels.value[1] = numpy.asarray([0, 0, 2])
+    dirty_callbacks[0](labels, None)
+    assert explorer.labelCountsLabel.text() == "Labeled objects by class: Foreground: 1, Background: 2"
+
+    explorer.hide()
+    explorer.sync_state()
+    labels.value[0] = numpy.zeros(3, dtype=int)
+    dirty_callbacks[0](labels, None)
+    explorer.show()
+    qtbot.waitExposed(explorer)
+    assert explorer.labelCountsLabel.text() == "Labeled objects by class: Foreground: 0, Background: 1"
+
+
 def test_delete_labels_empty_table_non_blocked(
     qtbot,
     label_pipeline_non_blocked: OpDenseLabelArray,
@@ -225,6 +282,8 @@ def test_delete_labels_empty_table_blocked(
         assert wrapped_populate_table.call_count == 3
         assert label_explorer.tableWidget.rowCount() == 2
 
+        label_explorer.setLookupTable({"1": "Foreground", "2": "Background"})
+        assert label_explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 7, Background: 7"
         # delete labels of val 1
         label_pipeline_blocked.clearLabel(1)
         # again a 2 increment of the counter, as clearing touches two blocks
@@ -232,6 +291,7 @@ def test_delete_labels_empty_table_blocked(
         assert len(label_explorer._block_cache) == 2
         assert label_explorer.tableWidget.rowCount() == 1
 
+        assert label_explorer.labelCountsLabel.text() == "Labeled pixels by class: Foreground: 0, Background: 7"
         # delete labels of val 2, but this time go via the slot method
         label_pipeline_blocked.deleteLabel.setValue(2)
         label_pipeline_blocked.deleteLabel.setValue(-1)
