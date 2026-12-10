@@ -22,7 +22,6 @@
 import warnings
 from typing import Literal, Union
 
-import h5py
 import vigra
 import xarray
 
@@ -80,10 +79,7 @@ class PixelClassificationPipeline:
         Returns:
             PixelClassificationPipeline instance configured with trained classifier
         """
-        with h5py.File(path, "r") as f:
-            project = parser.PixelClassificationProject.model_validate(f)
-
-        return cls(project)
+        return cls(parser.PixelClassificationProject.from_ilp_file(path))
 
     def __init__(self, project: parser.PixelClassificationProject):
         self._num_spatial_dims = len(project.input_data.spatial_axes)
@@ -169,10 +165,7 @@ class AutocontextPipeline:
         Returns:
             AutocontextPipeline instance configured with trained classifier
         """
-        with h5py.File(path, "r") as f:
-            project = parser.AutocontextProject.model_validate(f)
-
-        return cls(project)
+        return cls(parser.AutocontextProject.from_ilp_file(path))
 
     def __init__(self, project: parser.AutocontextProject):
         self._num_spatial_dims = len(project.input_data.spatial_axes)

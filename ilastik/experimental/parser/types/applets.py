@@ -20,10 +20,13 @@
 ###############################################################################
 # pyright: strict
 from collections import OrderedDict
+from pathlib import Path
 from typing import Annotated, Dict, List, Literal, Optional
 
+import h5py
 import numpy
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from typing_extensions import Self
 
 from .base import (
     ABSOLUTE_CLASS,
@@ -70,11 +73,17 @@ WorkflowName = Literal[
 ]
 
 
-class ProjectBase(BaseModel):
+class ProjectBase(ILPBase, ILPLocationAware):
     workflow_name: H5Literal[WorkflowName] = Field(alias="workflowName")
 
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> Self:
+        """Load a project and retain its path for resolving relative links."""
+        with h5py.File(path, "r") as f:
+            return cls.model_validate(f, context={"ilp_file": path})
 
-class InputData(BaseModel):
+
+class InputData(ILPBase):
     role_names: List[str] = Field(alias="Role Names")
     infos: OrderedDict[
         LaneName, Dict[str, Annotated[Optional[DatasetInfo], BeforeValidator(lambda x: None if len(x) == 0 else x)]]

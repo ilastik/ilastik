@@ -23,7 +23,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Union
 
-import h5py
 import pydantic
 from qtpy.QtWidgets import (
     QComboBox,
@@ -153,20 +152,14 @@ class ImportProjectDialog(QDialog):
             return False
 
         try:
-            with h5py.File(src, "r") as f:
-                try:
-                    m = ProjectBase.model_validate(f)
-                except pydantic.ValidationError as e:
-                    log_exception(logger, str(e))
-                    self.src_hint_label.setText(self.Messages.INVALID_SRC_ILP)
-                    return False
-                else:
-                    self.src_hint_label.setText(self.Messages.IMPORTING_TO.format(workflow_name=m.workflow_name))
-                    return True
-        except OSError as e:
+            project = ProjectBase.from_ilp_file(src)
+        except (OSError, pydantic.ValidationError) as e:
             log_exception(logger, str(e))
             self.src_hint_label.setText(self.Messages.INVALID_SRC_ILP)
             return False
+
+        self.src_hint_label.setText(self.Messages.IMPORTING_TO.format(workflow_name=project.workflow_name))
+        return True
 
     def _is_dest_valid(self) -> bool:
         src = Path(self.src_edit.text())

@@ -20,6 +20,7 @@
 ###############################################################################
 import json
 import numbers
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, List, Literal, LiteralString, OrderedDict, TypeVar, Tuple, cast
@@ -28,7 +29,18 @@ import annotated_types
 import h5py
 import numpy
 import numpy.typing as npt
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    FieldSerializationInfo,
+    PrivateAttr,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_serializer,
+    model_serializer,
+)
 
 from ilastik.applets.base.appletSerializer.legacyClassifiers import (
     deserialize_classifier,
@@ -84,18 +96,37 @@ def write_level(group: h5py.Group, values: dict[str, Any]) -> None:
             group.create_group(name)
         elif isinstance(value, str):
             group.create_dataset(name, data=value.encode("utf-8"))
-        elif isinstance(value, (bytes, list, tuple, numbers.Number)):
+        elif isinstance(value, (bytes, list, tuple, numbers.Number, numpy.ndarray)):
             group.create_dataset(name, data=value)
         else:
             raise ValueError(f"Cannot serialize {name!r} of type {type(value).__name__} to HDF5")
 
 
+def _deep_zip_h5(original: h5py.Group, new: h5py.Group) -> Iterator[tuple[h5py.Group, str, h5py.Group | h5py.Dataset]]:
+    """Recursively iterate over (original_group, key, new_value) tuples. For deep compare/replace.
+    Enforces `new` never contains a Group where `original` has a Dataset or vice-versa."""
+    for key in cast(Iterator[str], iter(new)):
+        new_value = cast("h5py.Group | h5py.Dataset", new[key])
+        existing = original.get(key)
+        if isinstance(existing, h5py.Group) and isinstance(new_value, h5py.Group):
+            yield from _deep_zip_h5(existing, new_value)
+        elif existing is None or (isinstance(existing, h5py.Dataset) and isinstance(new_value, h5py.Dataset)):
+            yield original, key, new_value
+        else:
+            raise ValueError(f"Cannot replace {key!r} in {original.name!r} with a different HDF5 object type")
+
+
 class ILPLocationAware(BaseModel):
+    _ilp_file: Path = PrivateAttr()
+
     def model_post_init(self, context: Any) -> None:
-        self._ilp_file = context["ilp_file"]
+        super().model_post_init(context)
+        if not isinstance(context, Mapping) or (ilp_file := context.get("ilp_file")) is None:
+            raise ValueError("Pass the source project path in validation context as 'ilp_file'")
+        self._ilp_file = Path(ilp_file).absolute()
 
     @property
-    def ilp(self) -> Any:
+    def ilp(self) -> Path:
         return self._ilp_file
 
 
@@ -113,8 +144,9 @@ class ILPBase(BaseModel):
         round_trip: bool = False,
         warnings: bool = True,
     ) -> h5py.Group:
-        python_model = super().model_dump(
-            mode="python",
+        """Write the selected model fields into an HDF5 group, retaining other entries."""
+        values = self.model_dump(
+            mode=mode,
             include=include,
             exclude=exclude,
             by_alias=True,
@@ -125,7 +157,17 @@ class ILPBase(BaseModel):
             warnings=warnings,
         )
 
-        write_level(h5group, python_model)
+        # Check before messing with the real data:
+        # Write into an anonymous group first in case this errors
+        # (in case of an error, h5 might free up the anonymous space when the handle closes)
+        staged = h5group.create_group(None)
+        write_level(staged, values)
+        # Enforce every to-be-written value matches the value type (Group vs Dataset) at the corresponding original key
+        updates = list(_deep_zip_h5(h5group, staged))
+        for sub_group, key, value in updates:
+            if key in sub_group:
+                del sub_group[key]
+            sub_group[key] = value  # This should simply repoint the internal link; data only written once
         return h5group
 
 
@@ -159,7 +201,7 @@ RELATIVE_CLASS = "RelativeFilesystemDatasetInfo"
 ABSOLUTE_CLASS = "FilesystemDatasetInfo"
 
 
-class DatasetInfo(BaseModel):
+class DatasetInfo(ILPBase, ILPLocationAware):
     axistags: H5VigraAxisTags
     shape: H5NDShape
     allow_labels: H5Bool | None = Field(default=None, alias="allowLabels")
@@ -174,6 +216,54 @@ class DatasetInfo(BaseModel):
     normalize_display: H5Bool | None = Field(default=None, alias="normalizeDisplay")
     scale_locked: H5Bool = False
     working_scale: Annotated[str | int, BeforeValidator(deserialize_arraylike_from_h5)] = ""
+
+    @field_serializer("axistags", mode="wrap")
+    def _serialize_axistags(
+        self, value: List[_VigraAxisTags], handler: SerializerFunctionWrapHandler, info: FieldSerializationInfo
+    ) -> Any:
+        tags = handler(value)
+        return json.dumps({"axes": tags}) if info.mode == "hdf5" else tags
+
+    @field_serializer("file_path", mode="wrap")
+    def _serialize_file_path(
+        self, value: Path | None, handler: SerializerFunctionWrapHandler, info: FieldSerializationInfo
+    ) -> Any:
+        if info.mode == "hdf5" and value is not None:
+            return value.as_posix()
+        return handler(value)
+
+    @model_serializer(mode="wrap")
+    def _serialize_dataset_info(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, Any]:
+        values = handler(self)
+        if info.mode == "hdf5":
+            return {name: value for name, value in values.items() if value is not None}
+        return values
+
+    def set_relative_path(self, path: str | Path) -> None:
+        """Update a filesystem link to point inside the destination project directory."""
+        if not self._is_filesystem_link:
+            raise ValueError("Only filesystem dataset links can be made relative")
+        relative_path = Path(path)
+        if relative_path.anchor or not relative_path.parts or ".." in relative_path.parts:
+            raise ValueError("The input path must be relative to and inside the project directory")
+        self.file_path = relative_path
+        self.classname = RELATIVE_CLASS
+
+    @property
+    def resolved_file_path(self) -> Path | None:
+        """Resolve a relative filesystem link using the project this record was loaded from."""
+        path = self.file_path
+        if path is None or path.anchor or not self._is_filesystem_link:
+            return path
+        return self.ilp.parent / path
+
+    @property
+    def _is_filesystem_link(self) -> bool:
+        return self.classname in (ABSOLUTE_CLASS, RELATIVE_CLASS) or (
+            self.classname is None and self.location == "FileSystem"
+        )
 
     @property
     def tagged_shape(self) -> OrderedDict[str, int]:
