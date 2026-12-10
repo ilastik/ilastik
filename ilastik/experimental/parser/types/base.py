@@ -22,7 +22,7 @@ import json
 import numbers
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, List, Literal, LiteralString, OrderedDict, TypeVar, Tuple, Union
+from typing import Annotated, Any, List, LiteralString, OrderedDict, TypeVar, Tuple, cast
 
 import annotated_types
 import h5py
@@ -53,7 +53,7 @@ class _VigraAxisTags:
 class LabelBlock:
     axistags: List[_VigraAxisTags]
     block_slice: str
-    label_data: "npt.NDArray[numpy.int64]"
+    label_data: npt.NDArray[numpy.integer[Any]]
 
 
 def deserialize_arraylike_from_h5(ds: h5py.Dataset) -> Any:
@@ -66,9 +66,9 @@ def deserialize_axistags(at_str: str) -> List[_VigraAxisTags]:
 
 def deserialize_label_block_from_h5(ds: h5py.Dataset) -> LabelBlock:
     return LabelBlock(
-        axistags=deserialize_axistags(ds.attrs["axistags"]),
-        block_slice=ds.attrs["blockSlice"],
-        label_data=deserialize_arraylike_from_h5(ds),
+        axistags=deserialize_axistags(cast(str, ds.attrs["axistags"])),
+        block_slice=cast(str, ds.attrs["blockSlice"]),
+        label_data=ds[()],
     )
 
 
@@ -76,42 +76,18 @@ def deserialize_str_list_from_h5(str_list: h5py.Dataset) -> List[str]:
     return [x.decode() for x in str_list]
 
 
-def ensure_encoded(val: Union[str, bytes]) -> bytes:
-    if isinstance(val, str):
-        val = val.encode("utf-8")
-
-    return val
-
-
-def write_level(group, dict_repr):
-    for k, v in dict_repr.items():
-        if isinstance(v, dict):
-            new_group = group.create_group(k)
-
-            write_level(new_group, v)
-            continue
-        # TODO: check optional inputs, these should be empty dicts, not None
-        if v is None:
-            new_group = group.create_group(k)
-            continue
-
-        if isinstance(v, (str, bytes)):
-            group.create_dataset(name=k, data=ensure_encoded(v))
-        elif isinstance(v, (list, tuple)):
-            data = []
-            for val in v:
-                if isinstance(val, (str, bytes)):
-                    data.append(ensure_encoded(val))
-                else:
-                    data.append(val)
-
-            group.create_dataset(name=k, data=v)
-        elif isinstance(v, numbers.Number):
-            group.create_dataset(name=k, data=v)
+def write_level(group: h5py.Group, values: dict[str, Any]) -> None:
+    for name, value in values.items():
+        if isinstance(value, dict):
+            write_level(group.create_group(name), value)
+        elif value is None:
+            group.create_group(name)
+        elif isinstance(value, str):
+            group.create_dataset(name, data=value.encode("utf-8"))
+        elif isinstance(value, (bytes, list, tuple, numbers.Number)):
+            group.create_dataset(name, data=value)
         else:
-            raise ValueError(f"No clue how to serialize {v} of {type(v)=} to hdf5.")
-
-    return group
+            raise ValueError(f"Cannot serialize {name!r} of type {type(value).__name__} to HDF5")
 
 
 LaneName = Annotated[str, StringConstraints(pattern=r"lane\d{4}")]
@@ -124,11 +100,13 @@ Ts = TypeVar("Ts", bound=LiteralString)
 T = TypeVar("T")
 
 H5Array = Annotated[npt.NDArray[Tnpdt], BeforeValidator(deserialize_arraylike_from_h5)]
+H5Bool = Annotated[bool, BeforeValidator(deserialize_arraylike_from_h5)]
 H5Classifier = Annotated[
     LazyflowVectorwiseClassifierABC,
     BeforeValidator(deserialize_classifier),
 ]
 H5ClassifierFactory = Annotated[LazyflowVectorwiseClassifierFactoryABC, BeforeValidator(deserialize_classifier_factory)]
+H5LabelBlock = Annotated[LabelBlock, BeforeValidator(deserialize_label_block_from_h5)]
 H5List = Annotated[list[T], BeforeValidator(deserialize_arraylike_from_h5)]
 H5Literal = Annotated[Ts, BeforeValidator(deserialize_string_from_h5)]
 H5NDShape = Annotated[
@@ -140,23 +118,19 @@ H5VigraAxisTags = Annotated[VigraAxisTags, BeforeValidator(deserialize_string_fr
 
 class DatasetInfo(BaseModel):
     axistags: H5VigraAxisTags
-    allow_labels: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(alias="allowLabels")
-    classname: Annotated[
-        Literal["ProjectInternalDatasetInfo", "FilesystemDatasetInfo", "RelativeFilesystemDatasetInfo"],
-        BeforeValidator(deserialize_string_from_h5),
-    ] = Field(alias="__class__")
-    dataset_id: Annotated[str, BeforeValidator(deserialize_string_from_h5)] = Field(alias="datasetId")
-    display_mode: Annotated[
-        Literal["default", "grayscale", "rgba", "random-colortable", "alpha-modulated", "binary-mask"],
-        BeforeValidator(deserialize_string_from_h5),
-    ]
-    file_path: Annotated[Path, BeforeValidator(deserialize_string_from_h5)] = Field(alias="filePath")
-    location: Annotated[Literal["FileSystem", "ProjectInternal"], BeforeValidator(deserialize_string_from_h5)]
-    nickname: Annotated[str, BeforeValidator(deserialize_string_from_h5)]
-    normalize_display: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(alias="normalizeDisplay")
-    scale_locked: Annotated[bool, BeforeValidator(lambda x: bool(x))] = Field(default=False)
     shape: H5NDShape
-    working_scale: Annotated[str, BeforeValidator(deserialize_string_from_h5)] = Field(default="")
+    allow_labels: H5Bool | None = Field(default=None, alias="allowLabels")
+    classname: H5String | None = Field(default=None, alias="__class__")
+    dataset_id: H5String | None = Field(default=None, alias="datasetId")
+    display_mode: H5String | None = None
+    file_path: Annotated[Path, BeforeValidator(deserialize_string_from_h5)] | None = Field(
+        default=None, alias="filePath"
+    )
+    location: H5String | None = None
+    nickname: H5String | None = None
+    normalize_display: H5Bool | None = Field(default=None, alias="normalizeDisplay")
+    scale_locked: H5Bool = False
+    working_scale: Annotated[str | int, BeforeValidator(deserialize_arraylike_from_h5)] = ""
 
     @property
     def tagged_shape(self) -> OrderedDict[str, int]:

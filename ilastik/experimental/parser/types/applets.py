@@ -20,27 +20,23 @@
 ###############################################################################
 # pyright: strict
 from collections import OrderedDict
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 import h5py
 import numpy
-import numpy.typing as npt
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
-
-from ilastik.applets.base.appletSerializer.serializerUtils import deserialize_string_from_h5
 
 from .base import (
     DatasetInfo,
     H5Array,
     H5Classifier,
     H5ClassifierFactory,
+    H5LabelBlock,
     H5List,
     H5Literal,
     H5String,
-    LabelBlock,
     LaneName,
-    deserialize_arraylike_from_h5,
-    deserialize_label_block_from_h5,
+    write_level,
 )
 
 BlockName = Annotated[str, StringConstraints(pattern=r"block\d{4}")]
@@ -76,11 +72,11 @@ ABSOLUTE_CLASS = "FilesystemDatasetInfo"
 
 
 class ILPLocationAware(BaseModel):
-    def model_post_init(self, __context):
-        self._ilp_file = __context["ilp_file"]
+    def model_post_init(self, context: Any) -> None:
+        self._ilp_file = context["ilp_file"]
 
     @property
-    def ilp(self):
+    def ilp(self) -> Any:
         return self._ilp_file
 
 
@@ -90,8 +86,8 @@ class ILPBase(BaseModel):
         h5group: h5py.Group,
         *,
         mode: Literal["hdf5"] = "hdf5",
-        include=None,
-        exclude=None,
+        include: Any = None,
+        exclude: Any = None,
         exclude_unset: bool = False,
         exclude_defaults: bool = False,
         exclude_none: bool = False,
@@ -185,23 +181,18 @@ class PixelClassification(BaseModel):
         arbitrary_types_allowed=True,
     )
 
-    bookmarks: OrderedDict[LaneNameNoPrefix, Annotated[bytes, BeforeValidator(lambda x: x[()].tobytes())]] = Field(
-        alias="Bookmarks"
-    )
-    """Values of this dict are pickled list probably, not really used in ilastik currently, deserializing as binary string"""
     classifier: H5Classifier = Field(alias="ClassifierForests")
     classifier_factory: H5ClassifierFactory = Field(alias="ClassifierFactory")
-    label_colors: Annotated[npt.NDArray[numpy.int64], BeforeValidator(deserialize_arraylike_from_h5)] = Field(
-        alias="LabelColors"
-    )
     label_names: List[str] = Field(alias="LabelNames")
-    label_sets: OrderedDict[
-        LaneNameLabel, OrderedDict[BlockName, Annotated[LabelBlock, BeforeValidator(deserialize_label_block_from_h5)]]
-    ] = Field(alias="LabelSets")
-    pmap_colors: Annotated[npt.NDArray[numpy.int64], BeforeValidator(deserialize_arraylike_from_h5)] = Field(
-        alias="PmapColors"
+    bookmarks: OrderedDict[LaneNameNoPrefix, Annotated[bytes, BeforeValidator(lambda x: x[()].tobytes())]] = Field(
+        default_factory=OrderedDict, alias="Bookmarks"
     )
-    storage_version: Annotated[str, BeforeValidator(deserialize_string_from_h5)] = Field(alias="StorageVersion")
+    label_colors: H5Array[numpy.int64] | None = Field(default=None, alias="LabelColors")
+    label_sets: OrderedDict[LaneNameLabel, OrderedDict[BlockName, H5LabelBlock]] = Field(
+        default_factory=OrderedDict, alias="LabelSets"
+    )
+    pmap_colors: H5Array[numpy.int64] | None = Field(default=None, alias="PmapColors")
+    storage_version: H5String | None = Field(default=None, alias="StorageVersion")
 
     @property
     def label_count(self) -> int:
