@@ -9,6 +9,7 @@ import tempfile
 import threading
 import zipfile
 
+from qtpy.QtGui import QColor
 from qtpy.QtWidgets import QApplication
 
 from ilastik.applets.dataSelection.opDataSelection import FilesystemDatasetInfo
@@ -357,4 +358,43 @@ class TestCarvingGui(ShellGuiTestCaseBase):
             assert op_carving.getObjectIds() == {"Object 1": 1}
 
         # Run this test from within the shell event loop
+        self.exec_in_shell(impl)
+
+    def test_05_segmentation_follows_pmap_color(self):
+        """Segmentation layer follows the object label's pmap color."""
+
+        def impl():
+            shell = self.shell
+            workflow = shell.projectManager.workflow
+            carvingApplet = workflow.carvingApplet
+            gui = carvingApplet.getMultiLaneGui().currentGui()
+
+            label = gui.labelListData[1]
+            original = label.pmapColor()
+            try:
+                label.setPmapColor(QColor(12, 34, 56))
+                assert gui._segmentationLayer.colorTable[2] == QColor(12, 34, 56).rgba()
+            finally:
+                label.setPmapColor(original)
+
+        self.exec_in_shell(impl)
+
+    def test_06_randomize_completed_segments(self):
+        """Randomizing the completed segments colors updates the colors used by the browser and 3D."""
+
+        def impl():
+            shell = self.shell
+            workflow = shell.projectManager.workflow
+            carvingApplet = workflow.carvingApplet
+            gui = carvingApplet.getMultiLaneGui().currentGui()
+
+            layer = gui._doneSegmentationLayer
+            original = list(layer.colorTable)
+            try:
+                layer.randomizeColors()  # what the "Randomize colors" context menu does
+                assert gui._doneSegmentationColortable == layer.colorTable
+                assert gui._doneSegmentationColortable != original
+            finally:
+                layer.colorTable = original
+
         self.exec_in_shell(impl)
