@@ -22,7 +22,7 @@ import json
 import numbers
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, List, LiteralString, OrderedDict, TypeVar, Tuple, cast
+from typing import Annotated, Any, List, Literal, LiteralString, OrderedDict, TypeVar, Tuple, cast
 
 import annotated_types
 import h5py
@@ -90,6 +90,45 @@ def write_level(group: h5py.Group, values: dict[str, Any]) -> None:
             raise ValueError(f"Cannot serialize {name!r} of type {type(value).__name__} to HDF5")
 
 
+class ILPLocationAware(BaseModel):
+    def model_post_init(self, context: Any) -> None:
+        self._ilp_file = context["ilp_file"]
+
+    @property
+    def ilp(self) -> Any:
+        return self._ilp_file
+
+
+class ILPBase(BaseModel):
+    def model_dump_hdf5(
+        self,
+        h5group: h5py.Group,
+        *,
+        mode: Literal["hdf5"] = "hdf5",
+        include: Any = None,
+        exclude: Any = None,
+        exclude_unset: bool = False,
+        exclude_defaults: bool = False,
+        exclude_none: bool = False,
+        round_trip: bool = False,
+        warnings: bool = True,
+    ) -> h5py.Group:
+        python_model = super().model_dump(
+            mode="python",
+            include=include,
+            exclude=exclude,
+            by_alias=True,
+            exclude_unset=exclude_unset,
+            exclude_defaults=exclude_defaults,
+            exclude_none=exclude_none,
+            round_trip=round_trip,
+            warnings=warnings,
+        )
+
+        write_level(h5group, python_model)
+        return h5group
+
+
 LaneName = Annotated[str, StringConstraints(pattern=r"lane\d{4}")]
 NDShape = Annotated[Tuple[int, ...], annotated_types.Len(2, 6)]
 VigraAxisTags = Annotated[List[_VigraAxisTags], BeforeValidator(deserialize_axistags)]
@@ -114,6 +153,10 @@ H5NDShape = Annotated[
 ]
 H5String = Annotated[str, BeforeValidator(deserialize_string_from_h5)]
 H5VigraAxisTags = Annotated[VigraAxisTags, BeforeValidator(deserialize_string_from_h5)]
+
+
+RELATIVE_CLASS = "RelativeFilesystemDatasetInfo"
+ABSOLUTE_CLASS = "FilesystemDatasetInfo"
 
 
 class DatasetInfo(BaseModel):
