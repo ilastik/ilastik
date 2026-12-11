@@ -23,7 +23,6 @@ from abc import ABC, abstractmethod
 import warnings
 from typing import Literal, Union
 
-import h5py
 import vigra
 import xarray
 
@@ -273,40 +272,44 @@ class AutocontextPipeline(Pipeline):
 
 class ObjectClassifcationFromSegmentationPipeline(Pipeline):
 
+    def __init__(self, project: parser.ObjectClassificationFromSegmentationProject):
+        pass  # placeholder stub to establish signature
+
     @classmethod
     def from_ilp_file(cls, path: str) -> "ObjectClassifcationFromSegmentationPipeline":
         """
-        Create an Autocontext Pipeline instance from a trained project.ilp file
+        Create an Object Classification [Inputs: Raw Data, Segmentation] Pipeline instance
+        from a trained project.ilp file
 
         Args:
             path: Path to the ilp file
 
         Returns:
-            AutocontextPipeline instance configured with trained classifier
+            ObjectClassifcationFromSegmentationPipeline instance configured with trained
+            classifier
         """
-        with h5py.File(path, "r") as f:
-            project = parser.AutocontextProject.model_validate(f)
-
-        return cls(project)
+        return cls(parser.ObjectClassificationFromSegmentationProject.from_ilp_file(path))
 
 
 class ObjectClassifcationFromPredictionPipeline(Pipeline):
 
+    def __init__(self, project: parser.ObjectClassificationFromProbabilitiesProject):
+        pass  # placeholder stub to establish signature
+
     @classmethod
     def from_ilp_file(cls, path: str) -> "ObjectClassifcationFromPredictionPipeline":
         """
-        Create an Autocontext Pipeline instance from a trained project.ilp file
+        Create an Object Classification [Inputs: Raw Data, Pixel Prediction Map] Pipeline
+        instance from a trained project.ilp file
 
         Args:
             path: Path to the ilp file
 
         Returns:
-            AutocontextPipeline instance configured with trained classifier
+            ObjectClassifcationFromPredictionPipeline instance configured with trained
+            classifier
         """
-        with h5py.File(path, "r") as f:
-            project = parser.AutocontextProject.model_validate(f)
-
-        return cls(project)
+        return cls(parser.ObjectClassificationFromProbabilitiesProject.from_ilp_file(path))
 
 
 def ensure_channel_axis(axis_order):

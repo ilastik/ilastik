@@ -1,3 +1,6 @@
+from zipfile import ZipFile
+
+import h5py
 import imageio.v3 as iio
 import numpy as np
 import pytest
@@ -5,6 +8,14 @@ import xarray
 from pydantic import ValidationError
 
 from ilastik.experimental.api import AutocontextPipeline, PixelClassificationPipeline, from_project_file
+from ilastik.experimental.api._pipelines import (
+    ObjectClassifcationFromPredictionPipeline,
+    ObjectClassifcationFromSegmentationPipeline,
+)
+from ilastik.experimental.parser import (
+    ObjectClassificationFromProbabilitiesProject,
+    ObjectClassificationFromSegmentationProject,
+)
 
 from ..types import ApiTestDataLookup, Dataset, TestData, TestProjects
 
@@ -45,6 +56,43 @@ def _load_as_xarray(dataset: Dataset):
         loader = np.load
     data = loader(dataset.path)
     return xarray.DataArray(data, dims=tuple(dataset.axes))
+
+
+@pytest.mark.parametrize(
+    "filename, pipeline_type, project_type",
+    [
+        (
+            "ObjectClassification2d3c_wLabels.ilp",
+            ObjectClassifcationFromSegmentationPipeline,
+            ObjectClassificationFromSegmentationProject,
+        ),
+        (
+            "ObjectClassification2d3c_wPred.ilp",
+            ObjectClassifcationFromPredictionPipeline,
+            ObjectClassificationFromProbabilitiesProject,
+        ),
+    ],
+)
+def test_load_object_classification_pipeline(data_path, tmp_path, filename, pipeline_type, project_type):
+    with ZipFile(data_path / "test_projects.zip") as archive:
+        archive.extract(filename, tmp_path)
+    project_path = tmp_path / filename
+
+    # Older project files omitted dataset shapes. Read them from the linked test data.
+    with h5py.File(project_path, "r+") as f:
+        for info in f["Input Data/infos/lane0000"].values():
+            if "filePath" in info and "shape" not in info:
+                source_path, key = info["filePath"].asstr()[()].rsplit("/", 1)
+                with h5py.File(data_path / source_path, "r") as source:
+                    info["shape"] = source[key].shape
+
+    pipeline = pipeline_type.from_ilp_file(str(project_path))
+    project = pipeline._project
+    assert isinstance(project, project_type)
+    assert project.ilp == project_path
+    raw_data = project.input_data.infos["lane0000"]["Raw Data"]
+    assert raw_data.ilp == project_path
+    assert raw_data.resolved_file_path == tmp_path / "inputdata/2d3c.h5/data"
 
 
 class TestIlastikApiPixelClassification:
