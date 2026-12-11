@@ -78,6 +78,7 @@ def test_load_object_classification_pipeline(data_path, tmp_path, filename, pipe
         archive.extract(filename, tmp_path)
     project_path = tmp_path / filename
 
+    # TODO: WTF old project files don't have shape?
     # Older project files omitted dataset shapes. Read them from the linked test data.
     with h5py.File(project_path, "r+") as f:
         for info in f["Input Data/infos/lane0000"].values():

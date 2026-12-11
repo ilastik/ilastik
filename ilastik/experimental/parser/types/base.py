@@ -224,7 +224,7 @@ ABSOLUTE_CLASS = "FilesystemDatasetInfo"
 
 class DatasetInfo(ILPBase, ILPLocationAware):
     axistags: H5VigraAxisTags
-    shape: H5NDShape
+    shape: H5NDShape | None = None
     allow_labels: H5Bool | None = Field(default=None, alias="allowLabels")
     classname: H5String | None = Field(default=None, alias="__class__")
     dataset_id: H5String | None = Field(default=None, alias="datasetId")
