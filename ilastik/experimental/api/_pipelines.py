@@ -20,14 +20,19 @@
 ###############################################################################
 # pyright: strict
 from abc import ABC, abstractmethod
+from threading import Lock
 import warnings
 from typing import Literal, Union
 
+import numpy
 import vigra
 import xarray
 
 from ilastik.applets.featureSelection.opFeatureSelection import OpFeatureSelection
+from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict, OpRelabelSegmentation
+from ilastik.applets.objectExtraction.opObjectExtraction import OpObjectExtraction, OpObjectExtractionBase
 from ilastik.experimental import parser
+from ilastik.experimental.parser._projects import _ObjectClassificationProjectBase
 from ilastik.utility.slottools import DtypeConvertFunction
 from lazyflow.graph import Graph
 from lazyflow.operators import OpReorderAxes
@@ -36,6 +41,10 @@ from lazyflow.operators.generic import OpMultiArrayStacker, OpPixelOperator
 
 
 class Pipeline(ABC):
+    def __init__(self) -> None:
+        self._graph = Graph()
+        self._prediction_lock = Lock()
+
     @classmethod
     @abstractmethod
     def from_ilp_file(cls, path: str) -> "Pipeline": ...
@@ -175,10 +184,11 @@ class AutocontextPipeline(Pipeline):
         return cls(parser.AutocontextProject.from_ilp_file(path))
 
     def __init__(self, project: parser.AutocontextProject):
+        super().__init__()
         self._num_spatial_dims = len(project.input_data.spatial_axes)
         self._num_channels = project.input_data.num_channels
 
-        graph = Graph()
+        graph = self._graph
         self._reorder_op = OpReorderAxes(graph=graph, AxisOrder=ensure_channel_axis(project.input_data.axis_order))
 
         self._feature_sel_op_stage1 = OpFeatureSelection(graph=graph)
@@ -239,7 +249,7 @@ class AutocontextPipeline(Pipeline):
                 f"Classifier trained for {self._num_spatial_dims} but input has {num_spatial_in_data}"
             )
 
-        self._reorder_op.Input.setValue(raw_data)
+        self._reorder_op.Input.setValue(raw_data, check_changed=False)
 
         if stage == 1:
             predict_op = self._predict_op_stage1
@@ -258,7 +268,8 @@ class AutocontextPipeline(Pipeline):
         Args:
             raw_data: image with same dimensionality as in the trained project file
         """
-        return self._get_probabilities(raw_data, stage=1)
+        with self._prediction_lock:
+            return self._get_probabilities(raw_data, stage=1)
 
     def get_probabilities_stage_2(self, raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         """
@@ -267,13 +278,76 @@ class AutocontextPipeline(Pipeline):
         Args:
             raw_data: image with same dimensionality as in the trained project file
         """
-        return self._get_probabilities(raw_data, stage=2)
+        with self._prediction_lock:
+            return self._get_probabilities(raw_data, stage=2)
 
 
-class ObjectClassificationFromSegmentationPipeline(Pipeline):
+class _ObjectClassificationPipeline(Pipeline):
+    _extraction_type: type[OpObjectExtractionBase] = OpObjectExtraction
+
+    def __init__(self, project: _ObjectClassificationProjectBase):
+        super().__init__()
+        self._project = project
+        self._extraction = self._extraction_type(graph=self._graph)
+        self._extraction.Features.setValue(project.object_extraction.model_dump(exclude_none=True)["feature_plugins"])
+
+        predict = OpObjectPredict(graph=self._graph)
+        predict.Features.connect(self._extraction.RegionFeatures)
+        predict.SelectedFeatures.setValue(project.classifier.selected_features)
+        predict.Classifier.setValue(project.classifier.classifier)
+        predict.LabelsCount.setValue(project.classifier.label_count)
+
+        self._relabel = OpRelabelSegmentation(graph=self._graph)
+        self._relabel.Image.connect(self._extraction.LabelImage)
+        self._relabel.Features.connect(self._extraction.RegionFeatures)
+        self._relabel.ObjectMap.connect(predict.Predictions)
+
+    def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
+        image = as_vigra_array(second_input).withAxes(*"txyzc")
+        if image.channels != 1:
+            raise ValueError(f"Expected a single-channel segmentation image, got {image.channels} channels")
+        if image.dtype == numpy.bool_:
+            image = image.astype(numpy.uint8)
+        self._extraction.SegmentationImage.setValue(image, check_changed=False)
+
+    def _get_object_predictions(
+        self,
+        raw_data: Union[vigra.VigraArray, xarray.DataArray],
+        second_input: Union[vigra.VigraArray, xarray.DataArray],
+    ) -> xarray.DataArray:
+        raw = as_vigra_array(raw_data)
+        training_data = self._project.input_data
+        if raw.channels != training_data.num_channels:
+            raise ValueError(f"Expected {training_data.num_channels} raw channels, got {raw.channels}")
+        if {axis.key for axis in raw.axistags if axis.isSpatial()} != set(training_data.spatial_axes):
+            raise ValueError(f"Expected raw spatial axes {training_data.spatial_axes}, got {raw.axistags.keys()}")
+
+        axis_order = ensure_channel_axis(training_data.axis_order)
+        raw = raw.withAxes(*"txyzc")
+        if "t" not in axis_order and raw.shape[0] != 1:
+            raise ValueError("This project has no time axis for multi-frame predictions")
+
+        with self._prediction_lock:
+            # Extraction checks the pair of shapes as soon as both inputs are ready.
+            self._extraction.RawImage.disconnect()
+            self._set_segmentation_input(second_input)
+            image_shape = self._extraction.SegmentationImage.meta.shape
+            if raw.shape[:-1] != image_shape[:-1]:
+                raise ValueError(f"Time and spatial sizes must match, got {raw.shape[:-1]} and {image_shape[:-1]}")
+            self._extraction.RawImage.setValue(raw)
+            labels = numpy.empty(self._relabel.Output.meta.shape, dtype=numpy.uint8)
+            # An empty frame completes its relabel request before later frames are painted.
+            for t in range(raw.shape[0]):
+                labels[t : t + 1] = self._relabel.Output[t : t + 1].wait()
+
+        ordered = vigra.taggedView(labels, "txyzc").withAxes(*axis_order)
+        return xarray.DataArray(ordered, dims=tuple(axis_order))
+
+
+class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline):
 
     def __init__(self, project: parser.ObjectClassificationFromSegmentationProject):
-        pass  # placeholder stub to establish signature
+        super().__init__(project)
 
     @classmethod
     def from_ilp_file(cls, path: str) -> "ObjectClassificationFromSegmentationPipeline":
@@ -289,6 +363,14 @@ class ObjectClassificationFromSegmentationPipeline(Pipeline):
             classifier
         """
         return cls(parser.ObjectClassificationFromSegmentationProject.from_ilp_file(path))
+
+    def get_object_predictions(
+        self,
+        raw_data: Union[vigra.VigraArray, xarray.DataArray],
+        segmentation_image: Union[vigra.VigraArray, xarray.DataArray],
+    ) -> xarray.DataArray:
+        """Classify connected objects in a binary mask and return a class-label image."""
+        return self._get_object_predictions(raw_data, segmentation_image)
 
 
 class ObjectClassificationFromLabelImagePipeline(Pipeline):
