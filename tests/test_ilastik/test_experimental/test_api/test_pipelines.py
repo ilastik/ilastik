@@ -103,6 +103,19 @@ def test_load_object_classification_pipeline(data_path, tmp_path, filename, pipe
     assert raw_data.resolved_file_path == tmp_path / "inputdata/2d3c.h5/data"
 
 
+def test_binary_loader_checks_workflow_and_preprocessing(data_path, tmp_path):
+    with ZipFile(data_path / "test_projects.zip") as archive:
+        project_path = archive.extract("ObjectClassification2d3c_wSeg.ilp", tmp_path)
+
+    with pytest.raises(ValidationError, match="from label image"):
+        ObjectClassificationFromLabelImagePipeline.from_ilp_file(project_path)
+
+    with h5py.File(project_path, "r+") as project:
+        project.create_group("FillMissingSlices")
+    with pytest.raises(ValidationError, match="Fill Missing Slices preprocessing"):
+        ObjectClassificationFromSegmentationPipeline.from_ilp_file(project_path)
+
+
 class TestIlastikApiPixelClassification:
 
     @pytest.mark.parametrize(

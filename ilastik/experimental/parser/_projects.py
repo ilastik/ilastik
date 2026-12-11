@@ -20,7 +20,10 @@
 ###############################################################################
 # pyright: strict
 
-from pydantic import Field
+from collections.abc import Mapping
+from typing import Any, ClassVar
+
+from pydantic import Field, field_validator, model_validator
 
 from . import types
 
@@ -40,18 +43,36 @@ class AutocontextProject(types.applets.ProjectBase):
 
 
 class _ObjectClassificationProjectBase(types.applets.ProjectBase):
+    expected_workflow: ClassVar[types.applets.WorkflowName]
+
     input_data: types.applets.InputData = Field(alias="Input Data")
     object_extraction: types.applets.ObjectExtraction = Field(alias="ObjectExtraction")
     classifier: types.applets.ObjectClassificationClassifier = Field(alias="ObjectClassification")
 
+    @field_validator("workflow_name")
+    @classmethod
+    def _check_workflow(cls, name: types.applets.WorkflowName) -> types.applets.WorkflowName:
+        if name != cls.expected_workflow:
+            raise ValueError(f"Expected {cls.expected_workflow!r}, got {name!r}")
+        return name
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_preprocessing(cls, data: Any) -> Any:
+        # fillmissing is an undocumented CLI arg
+        if isinstance(data, Mapping) and "FillMissingSlices" in data:
+            raise ValueError("This project requires Fill Missing Slices preprocessing of the raw input")
+        return data
+
 
 class ObjectClassificationFromSegmentationProject(_ObjectClassificationProjectBase):
-    pass
+    expected_workflow = "Object Classification (from binary image)"
 
 
 class ObjectClassificationFromLabelImageProject(_ObjectClassificationProjectBase):
-    pass
+    expected_workflow = "Object Classification (from label image)"
 
 
 class ObjectClassificationFromProbabilitiesProject(_ObjectClassificationProjectBase):
+    expected_workflow = "Object Classification (from prediction image)"
     threshdolding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")
