@@ -20,7 +20,7 @@
 ###############################################################################
 # pyright: strict
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from . import types
 
@@ -39,7 +39,7 @@ class AutocontextProject(types.applets.ProjectBase):
     classifier_stage2: types.applets.PixelClassification = Field(alias="PixelClassification01")
 
 
-class _ObjectClassificationProjectBase(BaseModel):
+class _ObjectClassificationProjectBase(types.applets.ProjectBase):
     input_data: types.applets.InputData = Field(alias="Input Data")
     object_extraction: types.applets.ObjectExtraction = Field(alias="ObjectExtraction")
     classifier: types.applets.ObjectClassificationClassifier = Field(alias="ObjectClassification")

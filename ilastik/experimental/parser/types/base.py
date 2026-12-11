@@ -187,6 +187,8 @@ H5Classifier = Annotated[
     BeforeValidator(deserialize_classifier),
 ]
 H5ClassifierFactory = Annotated[LazyflowVectorwiseClassifierFactoryABC, BeforeValidator(deserialize_classifier_factory)]
+H5Float = Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
+H5Int = Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)]
 H5LabelBlock = Annotated[LabelBlock, BeforeValidator(deserialize_label_block_from_h5)]
 H5List = Annotated[list[T], BeforeValidator(deserialize_arraylike_from_h5)]
 H5Literal = Annotated[Ts, BeforeValidator(deserialize_string_from_h5)]
@@ -195,6 +197,12 @@ H5NDShape = Annotated[
 ]
 H5String = Annotated[str, BeforeValidator(deserialize_string_from_h5)]
 H5VigraAxisTags = Annotated[VigraAxisTags, BeforeValidator(deserialize_string_from_h5)]
+
+
+class SmootherSigma(BaseModel):
+    x: H5Float
+    y: H5Float
+    z: H5Float
 
 
 RELATIVE_CLASS = "RelativeFilesystemDatasetInfo"

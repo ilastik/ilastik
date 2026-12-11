@@ -38,6 +38,8 @@ from .base import (
     H5Array,
     H5Classifier,
     H5ClassifierFactory,
+    H5Float,
+    H5Int,
     H5LabelBlock,
     H5List,
     H5Literal,
@@ -45,6 +47,7 @@ from .base import (
     ILPBase,
     ILPLocationAware,
     LaneName,
+    SmootherSigma,
     deserialize_arraylike_from_h5,
 )
 
@@ -157,6 +160,10 @@ class ClassifierBase(BaseModel):
     classifier: H5Classifier = Field(alias="ClassifierForests")
     label_names: List[str] = Field(alias="LabelNames")
 
+    @property
+    def label_count(self) -> int:
+        return len(self.label_names)
+
 
 class PixelClassification(ClassifierBase):
     model_config = ConfigDict(
@@ -179,24 +186,18 @@ class ObjectClassificationClassifier(ClassifierBase):
     pass
 
 
-class SmootherSigma(BaseModel):
-    x: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
-    y: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
-    z: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)]
-
-
 class ThresholdTwoLevels(BaseModel):
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
     )
-    min_size: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="MinSize")
-    max_size: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="MaxSize")
+    min_size: H5Int = Field(alias="MinSize")
+    max_size: H5Int = Field(alias="MaxSize")
     sigmas: SmootherSigma = Field(alias="SmootherSigma")
-    low_threshold: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="LowThreshold")
-    high_threshold: Annotated[float, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="HighThreshold")
-    threshold_operator: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="CurOperator")
-    channel: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="Channel")
-    core_channel: Annotated[int, BeforeValidator(deserialize_arraylike_from_h5)] = Field(alias="CoreChannel")
+    low_threshold: H5Float = Field(alias="LowThreshold")
+    high_threshold: H5Float = Field(alias="HighThreshold")
+    threshold_operator: H5Int = Field(alias="CurOperator")
+    channel: H5Int = Field(alias="Channel")
+    core_channel: H5Int = Field(alias="CoreChannel")
 
 
 class ObjectFeature(BaseModel):
