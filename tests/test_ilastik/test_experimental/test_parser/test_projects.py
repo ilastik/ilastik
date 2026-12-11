@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from ilastik.experimental.parser import (
     AutocontextProject,
+    NeuralNetworkClassificationProject,
     ObjectClassificationFromSegmentationProject,
     PixelClassificationProject,
 )
@@ -18,6 +19,30 @@ from lazyflow.classifiers.parallelVigraRfLazyflowClassifier import (
 )
 
 from ..types import ApiTestDataLookup, TestProjects
+
+
+def test_neural_network_project_loads_embedded_model(data_path):
+    path = data_path / "inputdata" / "NNLocaBatch-141b22-biov05-2d1c.ilp"
+    project = NeuralNetworkClassificationProject.from_ilp_file(path)
+
+    assert project.input_data.axis_order == "yx"
+    assert project.classifier.label_names == ["Label 1"]
+    with ZipFile(BytesIO(project.classifier.model_package)) as package:
+        assert {"rdf.yaml", "weights.pt"}.issubset(package.namelist())
+
+
+@pytest.mark.parametrize("missing_model", [True, False])
+def test_neural_network_project_requires_local_workflow_and_model(data_path, missing_model):
+    path = data_path / "inputdata" / "NNLocaBatch-141b22-biov05-2d1c.ilp"
+    with h5py.File(BytesIO(path.read_bytes()), "r+") as f:
+        if missing_model:
+            del f["NNClassApplet/BIOModel"]
+            error = r"NNClassApplet\.BIOModel"
+        else:
+            f["workflowName"][()] = "Neural Network Classification (Remote)"
+            error = r"Neural Network Classification \(Local\)"
+        with pytest.raises(ValidationError, match=error):
+            NeuralNetworkClassificationProject.model_validate(f, context={"ilp_file": path})
 
 
 def test_object_classifier_feature_subset(data_path):

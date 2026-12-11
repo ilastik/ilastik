@@ -178,6 +178,11 @@ class PixelClassification(ClassifierBase):
     storage_version: H5String | None = Field(default=None, alias="StorageVersion")
 
 
+class NeuralNetworkClassification(BaseModel):
+    model_package: Annotated[bytes, BeforeValidator(lambda dataset: dataset[()].tobytes())] = Field(alias="BIOModel")
+    label_names: List[str] = Field(default_factory=list, alias="LabelNames")
+
+
 class ObjectClassificationClassifier(ClassifierBase):
     selected_features: Dict[str, Dict[str, ObjectFeature]] = Field(alias="SelectedFeatures")
 

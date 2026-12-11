@@ -42,6 +42,19 @@ class AutocontextProject(types.applets.ProjectBase):
     classifier_stage2: types.applets.PixelClassification = Field(alias="PixelClassification01")
 
 
+class NeuralNetworkClassificationProject(types.applets.ProjectBase):
+    input_data: types.applets.InputData = Field(alias="Input Data")
+    classifier: types.applets.NeuralNetworkClassification = Field(alias="NNClassApplet")
+
+    @field_validator("workflow_name")
+    @classmethod
+    def _check_workflow(cls, name: types.applets.WorkflowName) -> types.applets.WorkflowName:
+        expected = "Neural Network Classification (Local)"
+        if name != expected:
+            raise ValueError(f"Expected {expected!r}, got {name!r}")
+        return name
+
+
 class _ObjectClassificationProjectBase(types.applets.ProjectBase):
     expected_workflow: ClassVar[types.applets.WorkflowName]
 

@@ -19,6 +19,7 @@
 #          http://ilastik.org/license.html
 ###############################################################################
 from ._projects import AutocontextProject as AutocontextProject
+from ._projects import NeuralNetworkClassificationProject as NeuralNetworkClassificationProject
 from ._projects import PixelClassificationProject as PixelClassificationProject
 from ._projects import ObjectClassificationFromSegmentationProject as ObjectClassificationFromSegmentationProject
 from ._projects import ObjectClassificationFromLabelImageProject as ObjectClassificationFromLabelImageProject
