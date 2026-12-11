@@ -270,13 +270,13 @@ class AutocontextPipeline(Pipeline):
         return self._get_probabilities(raw_data, stage=2)
 
 
-class ObjectClassifcationFromSegmentationPipeline(Pipeline):
+class ObjectClassificationFromSegmentationPipeline(Pipeline):
 
     def __init__(self, project: parser.ObjectClassificationFromSegmentationProject):
         pass  # placeholder stub to establish signature
 
     @classmethod
-    def from_ilp_file(cls, path: str) -> "ObjectClassifcationFromSegmentationPipeline":
+    def from_ilp_file(cls, path: str) -> "ObjectClassificationFromSegmentationPipeline":
         """
         Create an Object Classification [Inputs: Raw Data, Segmentation] Pipeline instance
         from a trained project.ilp file
@@ -285,7 +285,7 @@ class ObjectClassifcationFromSegmentationPipeline(Pipeline):
             path: Path to the ilp file
 
         Returns:
-            ObjectClassifcationFromSegmentationPipeline instance configured with trained
+            ObjectClassificationFromSegmentationPipeline instance configured with trained
             classifier
         """
         return cls(parser.ObjectClassificationFromSegmentationProject.from_ilp_file(path))
@@ -301,13 +301,13 @@ class ObjectClassificationFromLabelImagePipeline(Pipeline):
         return cls(parser.ObjectClassificationFromLabelImageProject.from_ilp_file(path))
 
 
-class ObjectClassifcationFromPredictionPipeline(Pipeline):
+class ObjectClassificationFromPredictionPipeline(Pipeline):
 
     def __init__(self, project: parser.ObjectClassificationFromProbabilitiesProject):
         pass  # placeholder stub to establish signature
 
     @classmethod
-    def from_ilp_file(cls, path: str) -> "ObjectClassifcationFromPredictionPipeline":
+    def from_ilp_file(cls, path: str) -> "ObjectClassificationFromPredictionPipeline":
         """
         Create an Object Classification [Inputs: Raw Data, Pixel Prediction Map] Pipeline
         instance from a trained project.ilp file
@@ -316,7 +316,7 @@ class ObjectClassifcationFromPredictionPipeline(Pipeline):
             path: Path to the ilp file
 
         Returns:
-            ObjectClassifcationFromPredictionPipeline instance configured with trained
+            ObjectClassificationFromPredictionPipeline instance configured with trained
             classifier
         """
         return cls(parser.ObjectClassificationFromProbabilitiesProject.from_ilp_file(path))
