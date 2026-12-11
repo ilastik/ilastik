@@ -350,6 +350,23 @@ class _ObjectClassificationPipeline(Pipeline):
 
 
 class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline):
+    """
+    Classify objects in a semantic segmentation using a trained ilastik project.
+
+    Example usage:
+
+    ```Python
+    import imageio.v3 as iio
+    import xarray
+    from ilastik.experimental.api import ObjectClassificationFromSegmentationPipeline
+
+    raw = xarray.DataArray(iio.imread("<path/to/raw.tif>"), dims=("y", "x"))
+    seg = xarray.DataArray(iio.imread("<path/to/segmentation.tif>") != 0, dims=("y", "x"))
+    pipeline = ObjectClassificationFromSegmentationPipeline.from_ilp_file("<path/to/project.ilp>")
+
+    object_predictions = pipeline.get_object_predictions(raw_data=raw, segmentation_image=seg)
+    ```
+    """
 
     def __init__(self, project: parser.ObjectClassificationFromSegmentationProject):
         super().__init__(project)
@@ -379,6 +396,23 @@ class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline
 
 
 class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
+    """
+    Classify objects in an integer label image using a trained ilastik project.
+
+    Example usage:
+
+    ```Python
+    import imageio.v3 as iio
+    import xarray
+    from ilastik.experimental.api import ObjectClassificationFromLabelImagePipeline
+
+    raw = xarray.DataArray(iio.imread("<path/to/raw.tif>"), dims=("y", "x"))
+    labels = xarray.DataArray(iio.imread("<path/to/labels.tif>").astype("uint32"), dims=("y", "x"))
+    pipeline = ObjectClassificationFromLabelImagePipeline.from_ilp_file("<path/to/project.ilp>")
+
+    object_predictions = pipeline.get_object_predictions(raw_data=raw, label_image=labels)
+    ```
+    """
 
     _extraction_type = OpObjectExtractionFromLabels
 
@@ -400,6 +434,27 @@ class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
 
 
 class ObjectClassificationFromPredictionPipeline(_ObjectClassificationPipeline):
+    """
+    Classify objects from pixel probability maps using a trained ilastik project.
+
+    Example usage:
+
+    ```Python
+    import json
+    import h5py
+    import imageio.v3 as iio
+    import xarray
+    from ilastik.experimental.api import ObjectClassificationFromPredictionPipeline
+
+    raw = xarray.DataArray(iio.imread("<path/to/raw.tif>"), dims=("y", "x"))
+    with h5py.File("<path/to/raw_Probabilities.h5>", "r") as f:
+        dataset = f["exported_data"]
+        maps = xarray.DataArray(dataset[()], dims=("y", "x", "c"))
+    pipeline = ObjectClassificationFromPredictionPipeline.from_ilp_file("<path/to/project.ilp>")
+
+    object_predictions = pipeline.get_object_predictions(raw_data=raw, prediction_maps=maps)
+    ```
+    """
 
     def __init__(self, project: parser.ObjectClassificationFromProbabilitiesProject):
         super().__init__(project)
