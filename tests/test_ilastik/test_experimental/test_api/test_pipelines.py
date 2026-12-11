@@ -4,10 +4,16 @@ import h5py
 import imageio.v3 as iio
 import numpy as np
 import pytest
+import vigra
 import xarray
 from pydantic import ValidationError
 
-from ilastik.experimental.api import AutocontextPipeline, PixelClassificationPipeline, from_project_file
+from ilastik.experimental.api import (
+    AutocontextPipeline,
+    NeuralNetworkClassificationPipeline,
+    PixelClassificationPipeline,
+    from_project_file,
+)
 from ilastik.experimental.api._pipelines import (
     ObjectClassificationFromLabelImagePipeline,
     ObjectClassificationFromPredictionPipeline,
@@ -20,6 +26,41 @@ from ilastik.experimental.parser import (
 )
 
 from ..types import ApiTestDataLookup, Dataset, TestData, TestProjects
+
+
+def test_local_neural_network_probabilities(data_path, tmp_path, tiktorch_executable_path, monkeypatch):
+    pytest.importorskip("tiktorch")
+    pytest.importorskip("bioimageio.spec")
+    from ilastik.applets.neuralNetwork.opNNclass import OpPredictionPipeline
+    from ilastik.config import runtime_cfg
+
+    command = [tiktorch_executable_path] if isinstance(tiktorch_executable_path, str) else None
+    monkeypatch.setattr(runtime_cfg, "tiktorch_executable", command)
+    monkeypatch.setattr(runtime_cfg, "preferred_cuda_device_id", None)
+
+    # Copy only the project. Its original input does not have to be available for inference.
+    path = tmp_path / "model.ilp"
+    path.write_bytes((data_path / "inputdata" / "NNLocaBatch-141b22-biov05-2d1c.ilp").read_bytes())
+    pipeline = NeuralNetworkClassificationPipeline.from_ilp_file(path)
+
+    def reject_reconstruction(*args, **kwargs):
+        pytest.fail("Inference must reuse the neural prediction operator created by the pipeline constructor")
+
+    monkeypatch.setattr(OpPredictionPipeline, "__init__", reject_reconstruction)
+    with h5py.File(data_path / "inputdata" / "2d.h5", "r") as f:
+        # Larger than the model's 200 by 400 tile, so inference must stitch multiple tiles.
+        pixels = f["data"][:205, :405]
+
+    frames = np.stack((pixels.T, np.flipud(pixels.T)))
+    # Reuse the same graph with a different axis order and an extra time axis.
+    for raw, dims, expected in (
+        (xarray.DataArray(pixels, dims=("y", "x")), ("y", "x", "c"), pixels[..., None]),
+        (vigra.taggedView(frames[None, ...], "ctxy"), ("t", "x", "y", "c"), frames[..., None]),
+    ):
+        probabilities = pipeline.get_probabilities(raw)
+        assert probabilities.dims == dims
+        assert probabilities.dtype == np.float32
+        np.testing.assert_allclose(probabilities, 1 - expected / 256)
 
 
 def assert_predictions_equal_ilastik_cross(a, b):

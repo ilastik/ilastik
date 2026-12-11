@@ -20,6 +20,8 @@
 ###############################################################################
 # pyright: strict
 from abc import ABC, abstractmethod
+from contextlib import ExitStack
+from pathlib import Path
 from threading import Lock
 import warnings
 from typing import Literal, Union
@@ -154,6 +156,110 @@ class PixelClassificationPipeline(Pipeline):
 
         probabilities = self._predict_op.PMaps.value[...]
         return xarray.DataArray(probabilities, dims=tuple(self._predict_op.PMaps.meta.axistags.keys()))
+
+
+class _NeuralNetworkPipeline(Pipeline):
+    def _setup_nn(self, model_package: bytes) -> None:
+        # These dependencies are optional for the other pipelines and project parsers.
+        from bioimageio.spec.model.v0_5 import ModelDescr
+
+        from ilastik.applets.neuralNetwork.opNNclass import OpPredictionPipeline
+        from ilastik.utility.bioimageio_utils import InputValidator, get_model_descr_from_model_bytes
+
+        model = get_model_descr_from_model_bytes(model_package)
+        if not isinstance(model, ModelDescr) or len(model.inputs) != 1 or len(model.outputs) != 1:
+            raise ValueError("Expected a BioImage.IO model with a single input and output tensor")
+        self._model = model
+        self._model_package = model_package
+        self._input_validator = InputValidator(model.inputs)
+        self._nn_predict = OpPredictionPipeline(graph=self._graph)
+        self._nn_predict.FreezePredictions.setValue(False)
+
+    @staticmethod
+    def _as_channels_last_image(raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> vigra.VigraArray:
+        raw = as_vigra_array(raw_data)
+        axes = raw.axistags.keys()
+        if set(axes) - set("tzyxc") or min(raw.shape, default=0) == 0:
+            raise ValueError(f"Expected a non-empty image with axes drawn from tzyxc, got {axes} and shape {raw.shape}")
+        return raw.withAxes(*(axis for axis in axes if axis != "c"), "c")
+
+    def _get_nn_probabilities(self) -> xarray.DataArray:
+        from ilastik.applets.neuralNetwork.opNNclass import get_inference_block_shape
+        from ilastik.applets.serverConfiguration.types import Device, ServerConfig
+        from ilastik.config import find_tiktorch_executable, runtime_cfg
+        from ilastik.workflows.neuralNetwork._localLauncher import LocalServerLauncher
+        from lazyflow.cancel_token import CancellationTokenSource
+        from lazyflow.operators.tiktorch import TiktorchConnectionFactory
+        from lazyflow.operators.tiktorch.classifier import ModelSession
+
+        predict = self._nn_predict
+        tagged_shape = predict.RawImage.meta.getTaggedShape()
+        self._input_validator.check_single_image_min_shape(self._model.inputs[0].id, tagged_shape)
+        axes = tuple(tagged_shape)
+        executable = runtime_cfg.tiktorch_executable or find_tiktorch_executable()
+        if not executable:
+            raise RuntimeError("Local TikTorch server unavailable. Set ilastik.config.runtime_cfg.tiktorch_executable.")
+        device = runtime_cfg.preferred_cuda_device_id or "cpu"
+
+        with ExitStack() as cleanup:
+            launcher = LocalServerLauncher(executable)
+            address = launcher.start()
+            cleanup.callback(launcher.stop)
+            factory = TiktorchConnectionFactory()
+            cleanup.callback(factory.close)
+            config = ServerConfig(id="auto", address=address, devices=[Device(id=device, name=device, enabled=True)])
+            connection = factory.ensure_connection(config)
+            upload_id = connection.upload(
+                self._model_package, progress_cb=lambda _: None, cancel_token=CancellationTokenSource().token
+            ).result()
+            session = ModelSession(
+                connection.create_model_session_with_id(upload_id, [device]), self._model, connection
+            )
+            cleanup.callback(session.close)
+            # The next image may have a different axis order and needs a fresh session.
+            cleanup.callback(predict.BlockShape.disconnect)
+            cleanup.callback(predict.Classifier.disconnect)
+            predict.NumClasses.setValue(session.num_classes)
+            predict.BlockShape.setValue(get_inference_block_shape(session, axes))
+            predict.Classifier.setValue(session)
+            probabilities = predict.PredictionProbabilities[:].wait()
+        return xarray.DataArray(probabilities, dims=axes)
+
+
+class NeuralNetworkClassificationPipeline(_NeuralNetworkPipeline):
+    """Run the model saved by a Neural Network Classification (Local) project.
+
+    Prediction starts a local TikTorch server for each call and releases it when the
+    call finishes. It uses the TikTorch server installed in the current Python
+    environment, or the command in ``ilastik.config.runtime_cfg.tiktorch_executable``.
+    Inference defaults to CPU and honors ``runtime_cfg.preferred_cuda_device_id``.
+
+    ```Python
+    import imageio.v3 as iio
+    import xarray
+    from ilastik.experimental.api import NeuralNetworkClassificationPipeline
+
+    image = xarray.DataArray(iio.imread("image.tif"), dims=("y", "x"))
+    pipeline = NeuralNetworkClassificationPipeline.from_ilp_file("project.ilp")
+    probabilities = pipeline.get_probabilities(image)
+    ```
+    """
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "NeuralNetworkClassificationPipeline":
+        """Load a local neural network project with an embedded BioImage.IO model."""
+        return cls(parser.NeuralNetworkClassificationProject.from_ilp_file(path))
+
+    def __init__(self, project: parser.NeuralNetworkClassificationProject):
+        super().__init__()
+        self._setup_nn(project.classifier.model_package)
+
+    def get_probabilities(self, raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
+        """Predict pixel probabilities in the input's axis order with class channels last."""
+        raw = self._as_channels_last_image(raw_data)
+        with self._prediction_lock:
+            self._nn_predict.RawImage.setValue(raw, check_changed=False)
+            return self._get_nn_probabilities()
 
 
 class AutocontextPipeline(Pipeline):

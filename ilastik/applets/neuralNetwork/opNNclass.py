@@ -18,6 +18,7 @@
 # on the ilastik web site at:
 #          http://ilastik.org/license.html
 ###############################################################################
+from collections.abc import Sequence
 from functools import partial
 import numpy
 
@@ -359,6 +360,16 @@ class OpNNClassification(Operator):
             self.getLane(laneIndex).opLabelPipeline.opLabelArray.clearLabel(label_value)
 
 
+def get_inference_block_shape(session: ModelSession, axes: Sequence[str]) -> tuple[int, ...]:
+    (input_name,) = session.input_names
+    (output_name,) = session.output_names
+    largest_shape = session.get_input_shapes(axes="tczyx")[input_name][-1]
+    halo = session.get_halos(axes="tczyx")[output_name]
+    block_dims = dict(zip("tczyx", numpy.asarray(largest_shape) - 2 * numpy.asarray(halo)))
+    block_dims["c"] = session.num_classes  # always request all channels
+    return tuple(int(block_dims[axis]) for axis in axes)
+
+
 class OpBlockShape(Operator):
     RawImage = InputSlot()
     ModelSession = InputSlot()
@@ -372,7 +383,8 @@ class OpBlockShape(Operator):
             self.BlockShapeInference.meta.NOTREADY = True
             return
         self.BlockShapeTrain.setValue(self.setup_train())
-        self.BlockShapeInference.setValue(self.setup_inference())
+        axes = self.RawImage.meta.getAxisKeys()
+        self.BlockShapeInference.setValue(get_inference_block_shape(self.ModelSession.value, axes))
 
     def setup_train(self):
         tikmodel: ModelSession = self.ModelSession.value
@@ -394,31 +406,6 @@ class OpBlockShape(Operator):
         ret = tuple(blockDims[a] for a in axisOrder)
         logger.debug(
             "got training shape %s and axisorder %s => Set BlockShapeTrain to %s", training_shape, axisOrder, ret
-        )
-        return ret
-
-    def setup_inference(self):
-        tikmodel: ModelSession = self.ModelSession.value
-        input_names = tikmodel.input_names
-        assert len(input_names) == 1, "This op can only handle models with a single input tensor."
-        valid_tczyx_shapes = tikmodel.get_input_shapes(axes="tczyx")[input_names[0]]
-        output_names = tikmodel.output_names
-        assert len(output_names) == 1, "This op can only handle models with a single output tensor."
-        halo = tikmodel.get_halos(axes="tczyx")[output_names[0]]
-        # total halo = 2 * halo per axis
-        total_halo = 2 * numpy.array(halo)
-        valid_tczyx_shapes_wo_halo = [numpy.array(shape) - total_halo for shape in valid_tczyx_shapes]
-        largest_valid_shape = valid_tczyx_shapes_wo_halo[-1]
-
-        blockDims = dict(zip("tczyx", largest_valid_shape))
-        blockDims["c"] = tikmodel.num_classes  # always request all channels
-        axisOrder = self.RawImage.meta.getAxisKeys()
-        ret = tuple(blockDims[a] for a in axisOrder)
-        logger.debug(
-            "got largest valid shape %s and axis order %s => Set BlockShapeInference to %s",
-            largest_valid_shape,
-            axisOrder,
-            ret,
         )
         return ret
 
