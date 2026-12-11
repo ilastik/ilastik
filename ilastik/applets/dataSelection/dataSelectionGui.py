@@ -417,12 +417,23 @@ class DataSelectionGui(QWidget):
 
         infos = []
         for path in paths:
+            if os.pathsep in str(path):
+                QMessageBox.critical(
+                    self,
+                    "Error loading file",
+                    f"Cannot load {path!s}: '{os.pathsep}' separates files in an ilastik stack. "
+                    "Rename the file or folder that contains this character and try again.",
+                )
+                continue
             try:
                 full_path = self._get_dataset_full_path(path, roleIndex=roleIndex)
                 info = self.instantiate_dataset_info(url=str(full_path), role=roleIndex)
                 infos.append(info)
             except DataSelectionGui.UserCancelledError:
                 pass
+
+        if not infos:
+            return
 
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
