@@ -291,6 +291,16 @@ class ObjectClassifcationFromSegmentationPipeline(Pipeline):
         return cls(parser.ObjectClassificationFromSegmentationProject.from_ilp_file(path))
 
 
+class ObjectClassificationFromLabelImagePipeline(Pipeline):
+    def __init__(self, project: parser.ObjectClassificationFromLabelImageProject):
+        pass  # placeholder stub to establish signature
+
+    @classmethod
+    def from_ilp_file(cls, path: str) -> "ObjectClassificationFromLabelImagePipeline":
+        """Create a pipeline from a trained raw-data and label-image project."""
+        return cls(parser.ObjectClassificationFromLabelImageProject.from_ilp_file(path))
+
+
 class ObjectClassifcationFromPredictionPipeline(Pipeline):
 
     def __init__(self, project: parser.ObjectClassificationFromProbabilitiesProject):

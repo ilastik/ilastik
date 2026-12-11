@@ -49,5 +49,9 @@ class ObjectClassificationFromSegmentationProject(_ObjectClassificationProjectBa
     pass
 
 
+class ObjectClassificationFromLabelImageProject(_ObjectClassificationProjectBase):
+    pass
+
+
 class ObjectClassificationFromProbabilitiesProject(_ObjectClassificationProjectBase):
     threshdolding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")

@@ -9,10 +9,12 @@ from pydantic import ValidationError
 
 from ilastik.experimental.api import AutocontextPipeline, PixelClassificationPipeline, from_project_file
 from ilastik.experimental.api._pipelines import (
+    ObjectClassificationFromLabelImagePipeline,
     ObjectClassifcationFromPredictionPipeline,
     ObjectClassifcationFromSegmentationPipeline,
 )
 from ilastik.experimental.parser import (
+    ObjectClassificationFromLabelImageProject,
     ObjectClassificationFromProbabilitiesProject,
     ObjectClassificationFromSegmentationProject,
 )
@@ -63,6 +65,11 @@ def _load_as_xarray(dataset: Dataset):
     [
         (
             "ObjectClassification2d3c_wLabels.ilp",
+            ObjectClassificationFromLabelImagePipeline,
+            ObjectClassificationFromLabelImageProject,
+        ),
+        (
+            "ObjectClassification2d3c_wSeg.ilp",
             ObjectClassifcationFromSegmentationPipeline,
             ObjectClassificationFromSegmentationProject,
         ),
