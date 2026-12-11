@@ -30,7 +30,11 @@ import xarray
 
 from ilastik.applets.featureSelection.opFeatureSelection import OpFeatureSelection
 from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict, OpRelabelSegmentation
-from ilastik.applets.objectExtraction.opObjectExtraction import OpObjectExtraction, OpObjectExtractionBase
+from ilastik.applets.objectExtraction.opObjectExtraction import (
+    OpObjectExtraction,
+    OpObjectExtractionBase,
+    OpObjectExtractionFromLabels,
+)
 from ilastik.experimental import parser
 from ilastik.experimental.parser._projects import _ObjectClassificationProjectBase
 from ilastik.utility.slottools import DtypeConvertFunction
@@ -373,14 +377,25 @@ class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline
         return self._get_object_predictions(raw_data, segmentation_image)
 
 
-class ObjectClassificationFromLabelImagePipeline(Pipeline):
+class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
+
+    _extraction_type = OpObjectExtractionFromLabels
+
     def __init__(self, project: parser.ObjectClassificationFromLabelImageProject):
-        pass  # placeholder stub to establish signature
+        super().__init__(project)
 
     @classmethod
     def from_ilp_file(cls, path: str) -> "ObjectClassificationFromLabelImagePipeline":
         """Create a pipeline from a trained raw-data and label-image project."""
         return cls(parser.ObjectClassificationFromLabelImageProject.from_ilp_file(path))
+
+    def get_object_predictions(
+        self,
+        raw_data: Union[vigra.VigraArray, xarray.DataArray],
+        label_image: Union[vigra.VigraArray, xarray.DataArray],
+    ) -> xarray.DataArray:
+        """Classify the object IDs in a label image. ID zero denotes background."""
+        return self._get_object_predictions(raw_data, label_image)
 
 
 class ObjectClassificationFromPredictionPipeline(Pipeline):

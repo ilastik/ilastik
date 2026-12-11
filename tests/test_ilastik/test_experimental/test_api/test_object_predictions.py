@@ -91,3 +91,38 @@ def test_incompatible_inputs(data_path, tmp_path):
         pipeline.get_object_predictions(raw.expand_dims(z=2), mask.expand_dims(z=2))
     with pytest.raises(ValueError):
         pipeline.get_object_predictions(raw, xr.concat([mask, mask], dim="c"))
+
+
+def cached_classes(project, object_ids, frame=0):
+    """Paint the trained project's saved per-object probabilities into a class image."""
+    with h5py.File(project, "r") as f:
+        probabilities = f[f"ObjectClassification/CachedProbabilities/0000/{frame}"][()]
+    predicted = probabilities.argmax(axis=1).astype(np.uint8) + 1
+    predicted[0] = 0  # Row zero represents background.
+    return predicted[object_ids]
+
+
+def test_label_image_predictions(data_path, tmp_path):
+    project, images = load_case(data_path, tmp_path, "Labels")
+    raw, labels = images["Raw Data"], images["Label Image"]
+    expected = cached_classes(project, labels.values)
+    pipeline = api.ObjectClassificationFromLabelImagePipeline.from_ilp_file(project)
+
+    assert_class_image(pipeline.get_object_predictions(raw, labels), expected)
+
+    # Join the borders of two objects the trained forest assigns different classes.
+    # Their IDs still distinguish them; treating them as one binary component loses a class.
+    touching = labels.values.copy()
+    touching[40:43, 130, 0] = 9
+    touching[touching == 9] = 90
+    touching[touching == 10] = 100
+    assert touching[42, 130, 0] == 90
+    assert touching[43, 130, 0] == 100
+    result = pipeline.get_object_predictions(raw, xr.DataArray(touching, dims=labels.dims))
+    assert np.all(result.values[touching == 90] == 1)
+    assert np.all(result.values[touching == 100] == 2)
+
+    # Disconnected regions with the same input ID form a single object.
+    merged = labels.where(labels != 10, 9)
+    result = pipeline.get_object_predictions(raw, merged)
+    assert np.unique(result.values[merged.values == 9]).size == 1
