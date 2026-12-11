@@ -173,6 +173,7 @@ class ILPBase(BaseModel):
 
 LaneName = Annotated[str, StringConstraints(pattern=r"lane\d{4}")]
 NDShape = Annotated[Tuple[int, ...], annotated_types.Len(2, 6)]
+OCMargin = Annotated[Tuple[int, ...], annotated_types.Len(2, 3)]
 VigraAxisTags = Annotated[List[_VigraAxisTags], BeforeValidator(deserialize_axistags)]
 
 Tnpdt = TypeVar("Tnpdt", numpy.bool_, numpy.int64, numpy.float64)
@@ -195,6 +196,9 @@ H5Literal = Annotated[Ts, BeforeValidator(deserialize_string_from_h5)]
 H5NDShape = Annotated[
     NDShape, BeforeValidator(lambda x: tuple(x.tolist())), BeforeValidator(deserialize_arraylike_from_h5)
 ]
+H5OCMargin = Annotated[
+    OCMargin, BeforeValidator(lambda x: tuple(x.tolist())), BeforeValidator(deserialize_arraylike_from_h5)
+]
 H5String = Annotated[str, BeforeValidator(deserialize_string_from_h5)]
 H5VigraAxisTags = Annotated[VigraAxisTags, BeforeValidator(deserialize_string_from_h5)]
 
@@ -203,6 +207,15 @@ class SmootherSigma(BaseModel):
     x: H5Float
     y: H5Float
     z: H5Float
+
+
+class ObjectFeature(BaseModel):
+    advanced: H5Bool
+    detailtext: H5String
+    displaytext: H5String
+    tooltip: H5String
+    group: H5String | None = None
+    margin: H5OCMargin | None = None
 
 
 RELATIVE_CLASS = "RelativeFilesystemDatasetInfo"
