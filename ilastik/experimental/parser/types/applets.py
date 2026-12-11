@@ -179,7 +179,7 @@ class PixelClassification(ClassifierBase):
 
 
 class ObjectClassificationClassifier(ClassifierBase):
-    pass
+    selected_features: Dict[str, Dict[str, ObjectFeature]] = Field(alias="SelectedFeatures")
 
 
 class ThresholdTwoLevels(BaseModel):

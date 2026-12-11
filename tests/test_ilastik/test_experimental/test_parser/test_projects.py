@@ -1,9 +1,16 @@
+from io import BytesIO
+from zipfile import ZipFile
+
 import h5py
 import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from ilastik.experimental.parser import AutocontextProject, PixelClassificationProject
+from ilastik.experimental.parser import (
+    AutocontextProject,
+    ObjectClassificationFromSegmentationProject,
+    PixelClassificationProject,
+)
 from ilastik.experimental.parser.types.applets import InputData, ProjectBase
 from lazyflow.classifiers.parallelVigraRfLazyflowClassifier import (
     ParallelVigraRfLazyflowClassifier,
@@ -11,6 +18,20 @@ from lazyflow.classifiers.parallelVigraRfLazyflowClassifier import (
 )
 
 from ..types import ApiTestDataLookup, TestProjects
+
+
+def test_object_classifier_feature_subset(data_path):
+    with ZipFile(data_path / "test_projects.zip") as archive:
+        contents = archive.read("ObjectClassification2d3c_wSeg.ilp")
+    with h5py.File(BytesIO(contents), "r+") as f:
+        del f["ObjectClassification/SelectedFeatures/2D Skeleton Features"]
+        project = ObjectClassificationFromSegmentationProject.model_validate(f, context={"ilp_file": "binary.ilp"})
+
+    extracted = project.object_extraction.feature_plugins
+    selected = project.classifier.selected_features
+    assert extracted.keys() - selected.keys() == {"2D Skeleton Features"}
+    assert selected["Standard Object Features"] == extracted["Standard Object Features"]
+    assert any(feature.margin is not None for feature in selected["Standard Object Features"].values())
 
 
 @pytest.mark.parametrize(
