@@ -37,8 +37,8 @@ from lazyflow.operators.generic import OpMultiArrayStacker, OpPixelOperator
 
 
 class Pipeline(ABC):
-    @abstractmethod
     @classmethod
+    @abstractmethod
     def from_ilp_file(cls, path: str) -> "Pipeline": ...
 
 
