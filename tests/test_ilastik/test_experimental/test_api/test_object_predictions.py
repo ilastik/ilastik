@@ -7,13 +7,16 @@ import pytest
 import vigra
 import xarray as xr
 
+from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict, OpRelabelSegmentation
+from ilastik.applets.objectExtraction.opObjectExtraction import OpObjectExtraction
+from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
 from ilastik.experimental import api
 
 
-def load_case(data_path, tmp_path, suffix, time_series=False):
+def load_case(data_path, tmp_path, suffix, time_series=False, dataset="2d3c"):
     """Load the archived project's training inputs and fill shapes omitted by old ILPs."""
     with ZipFile(data_path / "test_projects.zip") as archive:
-        path = Path(archive.extract(f"ObjectClassification2d3c_w{suffix}.ilp", tmp_path))
+        path = Path(archive.extract(f"ObjectClassification{dataset}_w{suffix}.ilp", tmp_path))
 
     inputs = {}
     with h5py.File(path, "r+") as project:
@@ -126,3 +129,51 @@ def test_label_image_predictions(data_path, tmp_path):
     merged = labels.where(labels != 10, 9)
     result = pipeline.get_object_predictions(raw, merged)
     assert np.unique(result.values[merged.values == 9]).size == 1
+
+
+def test_prediction_map_predictions(data_path, tmp_path, monkeypatch):
+    project, images = load_case(data_path, tmp_path, "Pred")
+    raw, maps = images["Raw Data"], images["Prediction Maps"]
+    with h5py.File(project, "r") as f:
+        # The GUI cached the object identities in txyzc order.
+        object_ids = f["ObjectExtraction/LabelImage_v2/labelimage000/block0000"][0, :, :, 0, :].transpose(1, 0, 2)
+    expected = cached_classes(project, object_ids)
+    pipeline = api.ObjectClassificationFromPredictionPipeline.from_ilp_file(project)
+
+    def reject_reconstruction(operator, *args, **kwargs):
+        pytest.fail(f"{type(operator).__name__} was constructed during inference")
+
+    for operator in (OpObjectExtraction, OpObjectPredict, OpRelabelSegmentation, OpThresholdTwoLevels):
+        monkeypatch.setattr(operator, "__init__", reject_reconstruction)
+
+    assert_class_image(pipeline.get_object_predictions(raw, maps.transpose("c", "x", "y")), expected)
+    scaled = (maps * 100).assign_attrs(drange=(0, 100))
+    assert_class_image(pipeline.get_object_predictions(raw, scaled), expected)
+    # Changing just the range must invalidate the threshold and its downstream caches.
+    faint = maps.assign_attrs(drange=(0, 1_000_000))
+    assert_class_image(pipeline.get_object_predictions(raw, faint), np.zeros_like(expected))
+    assert_class_image(pipeline.get_object_predictions(raw, maps), expected)
+    with pytest.raises(ValueError):
+        pipeline.get_object_predictions(raw, maps.isel(x=slice(1, None)))
+    with pytest.raises(ValueError, match="probability-map channels"):
+        pipeline.get_object_predictions(raw, maps.isel(c=slice(0, 1)))
+
+
+def test_prediction_map_time_series(data_path, tmp_path):
+    project, images = load_case(data_path, tmp_path, "Pred", dataset="5t2d1c")
+    raw, maps = images["Raw Data"], images["Prediction Maps"]
+    expected_frames = []
+    with h5py.File(project, "r") as f:
+        blocks = f["ObjectExtraction/LabelImage_v2/labelimage000"]
+        for t in range(raw.sizes["t"]):
+            ids = blocks[f"block{t:04d}"][0, :, :, 0, :].transpose(1, 0, 2)
+            expected_frames.append(cached_classes(project, ids, t))
+    pipeline = api.ObjectClassificationFromPredictionPipeline.from_ilp_file(project)
+    assert_class_image(pipeline.get_object_predictions(raw, maps), np.stack(expected_frames), "tyxc")
+
+    # Compare identical probabilities at the resolution of an 8-bit map. Rounding
+    # the original floats can independently change pixels close to a threshold.
+    byte_maps = (maps * 255).round().astype(np.uint8)
+    normalized = byte_maps.astype(np.float32) / np.float32(255)
+    expected = pipeline.get_object_predictions(raw, normalized)
+    assert_class_image(pipeline.get_object_predictions(raw, byte_maps), expected.values, "tyxc")

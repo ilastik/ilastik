@@ -35,6 +35,7 @@ from ilastik.applets.objectExtraction.opObjectExtraction import (
     OpObjectExtractionBase,
     OpObjectExtractionFromLabels,
 )
+from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
 from ilastik.experimental import parser
 from ilastik.experimental.parser._projects import _ObjectClassificationProjectBase
 from ilastik.utility.slottools import DtypeConvertFunction
@@ -398,10 +399,30 @@ class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
         return self._get_object_predictions(raw_data, label_image)
 
 
-class ObjectClassificationFromPredictionPipeline(Pipeline):
+class ObjectClassificationFromPredictionPipeline(_ObjectClassificationPipeline):
 
     def __init__(self, project: parser.ObjectClassificationFromProbabilitiesProject):
-        pass  # placeholder stub to establish signature
+        super().__init__(project)
+        training_map = project.input_data._last_lane.get("Prediction Maps")
+        if training_map is None:
+            raise ValueError("The training project is missing its Prediction Maps input")
+        self._prediction_channels = training_map.tagged_shape.get("c", 1)
+        settings = project.threshdolding
+        if not (
+            0 <= settings.channel < self._prediction_channels and 0 <= settings.core_channel < self._prediction_channels
+        ):
+            raise ValueError("A thresholding channel saved in the project is outside the input channel range")
+
+        self._threshold = OpThresholdTwoLevels(graph=self._graph)
+        self._threshold.MinSize.setValue(settings.min_size)
+        self._threshold.MaxSize.setValue(settings.max_size)
+        self._threshold.LowThreshold.setValue(settings.low_threshold)
+        self._threshold.HighThreshold.setValue(settings.high_threshold)
+        self._threshold.SmootherSigma.setValue(settings.sigmas.model_dump())
+        self._threshold.Channel.setValue(settings.channel)
+        self._threshold.CoreChannel.setValue(settings.core_channel)
+        self._threshold.CurOperator.setValue(settings.threshold_operator)
+        self._extraction.SegmentationImage.connect(self._threshold.Output)
 
     @classmethod
     def from_ilp_file(cls, path: str) -> "ObjectClassificationFromPredictionPipeline":
@@ -417,6 +438,33 @@ class ObjectClassificationFromPredictionPipeline(Pipeline):
             classifier
         """
         return cls(parser.ObjectClassificationFromProbabilitiesProject.from_ilp_file(path))
+
+    def get_object_predictions(
+        self,
+        raw_data: Union[vigra.VigraArray, xarray.DataArray],
+        prediction_maps: Union[vigra.VigraArray, xarray.DataArray],
+    ) -> xarray.DataArray:
+        """Classify objects after applying the project's threshold and size filter.
+
+        Float probability maps normally use [0, 1] and uint8 maps [0, 255].
+        A DataArray's drange attribute can supply the input's intensity range.
+        """
+        return self._get_object_predictions(raw_data, prediction_maps)
+
+    def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
+        image = as_vigra_array(second_input).withAxes(*"txyzc")
+        drange = second_input.attrs.get("drange") if isinstance(second_input, xarray.DataArray) else None
+        if image.channels != self._prediction_channels:
+            raise ValueError(f"Expected {self._prediction_channels} probability-map channels, got {image.channels}")
+
+        if drange is None and image.dtype == numpy.uint8:
+            drange = (0, 255)
+        if drange is not None:
+            limits = numpy.asarray(drange, dtype=float)
+            if limits.shape != (2,) or not numpy.isfinite(limits).all() or limits[0] >= limits[1]:
+                raise ValueError("drange must contain two finite, increasing values")
+            drange = tuple(limits)
+        self._threshold.InputImage.setValue(image, check_changed=False, extra_meta={"drange": drange})
 
 
 def ensure_channel_axis(axis_order):
