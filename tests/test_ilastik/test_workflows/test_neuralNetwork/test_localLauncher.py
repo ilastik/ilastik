@@ -2,6 +2,7 @@ import grpc
 import os
 import platform
 import pytest
+import sys
 
 _ = pytest.importorskip("tiktorch", reason="These tests require tiktorch")
 
@@ -43,6 +44,13 @@ def test_local_launcher(launcher):
         assert error.value.code() in [grpc.StatusCode.UNKNOWN, grpc.StatusCode.UNAVAILABLE]
     else:
         assert error.value.code() is grpc.StatusCode.UNAVAILABLE
+
+
+def test_local_launcher_reports_early_exit():
+    launcher = LocalServerLauncher([sys.executable, "-c", "raise SystemExit(7)"])
+    with pytest.raises(RuntimeError, match="exited with code 7"):
+        launcher.start()
+    assert launcher._process is None
 
 
 def test_local_launcher_macos_silicon_env_override(macos_arm64_mock, launcher):

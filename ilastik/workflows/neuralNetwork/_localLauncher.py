@@ -23,9 +23,9 @@ import logging
 import os
 import platform
 import subprocess
-import sys
 import tempfile
 import time
+from contextlib import suppress
 from typing import List, Optional
 
 import grpc
@@ -36,19 +36,18 @@ from tiktorch.proto.inference_pb2_grpc import FlightControlStub
 logger = logging.getLogger(__name__)
 
 
-def wait(done, interval=0.1, max_wait=1):
-    start = time.time()
-
-    while True:
-        if done():
-            break
-
-        passed = time.time() - start
-
-        if passed > max_wait:
-            raise RuntimeError("timeout")
-        else:
-            time.sleep(interval)
+def _read_connection_data(process, path):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Local TikTorch server exited with code {process.returncode}")
+        try:
+            with open(path) as connection_file:
+                return json.load(connection_file)
+        except (FileNotFoundError, json.JSONDecodeError):
+            # TikTorch creates the file before it finishes writing the address.
+            time.sleep(0.1)
+    raise RuntimeError("Timed out waiting for the local TikTorch server address")
 
 
 class LocalServerLauncher:
@@ -84,46 +83,50 @@ class LocalServerLauncher:
             conn_param_path = os.path.join(conn_dir, "conn.json")
             cmd = self._executable_path + ["--port", "0", "--addr", "127.0.0.1", "--connection-file", conn_param_path]
 
-            self._process = subprocess.Popen(cmd, stdout=sys.stdout, stderr=sys.stderr, env=self._proc_env)
+            process = self._process = subprocess.Popen(cmd, env=self._proc_env)
             try:
-                wait(lambda: os.path.exists(conn_param_path), max_wait=60)
-            except RuntimeError:
+                conn_data = _read_connection_data(process, conn_param_path)
+                address = f"{conn_data['addr']}:{conn_data['port']}"
+                self._conn_data = conn_data
+                # The connection file can be written before the gRPC server begins serving.
+                with grpc.insecure_channel(address) as channel:
+                    FlightControlStub(channel).Ping(Empty(), timeout=5, wait_for_ready=True)
+                return address
+            except BaseException:
                 self.stop()
-
-            with open(conn_param_path, "r") as conn_file:
-                self._conn_data = json.load(conn_file)
-
-                return f"{self._conn_data['addr']}:{self._conn_data['port']}"
+                raise
 
     def stop(self):
         logger.info("stopping local tiktorch instance")
-        if not self._process:
-            raise RuntimeError(f"Local server is not running")
+        process = self._process
+        if process is None:
+            raise RuntimeError("Local server is not running")
 
-        chan = grpc.insecure_channel(f"{self._conn_data['addr']}:{self._conn_data['port']}")
-        client = FlightControlStub(chan)
-        client.Shutdown(Empty())
-
-        if self._process:
-            try:
-                pid = self._process.pid
-                self._process.wait(timeout=2)
-            except Exception as e:
-                print(e)
-            finally:
-                # cleanup leaking child processes
-                def on_terminate(proc):
-                    print("process {} terminated with exit code {}".format(proc, proc.returncode))
-
+        try:
+            if process.poll() is not None:
+                return
+            if self._conn_data is not None:
+                address = f"{self._conn_data['addr']}:{self._conn_data['port']}"
                 try:
-                    process = psutil.Process(pid)
-                except psutil.NoSuchProcess:
-                    # process can terminate anytime
+                    with grpc.insecure_channel(address) as channel:
+                        FlightControlStub(channel).Shutdown(Empty(), timeout=2)
+                    process.wait(timeout=2)
                     return
-                procs = process.children(recursive=True)
-                for p in procs:
-                    p.terminate()
-                gone, alive = psutil.wait_procs(procs, timeout=3, callback=on_terminate)
-                for p in alive:
-                    p.kill()
-                process.kill()
+                except (grpc.RpcError, subprocess.TimeoutExpired):
+                    logger.debug("Graceful TikTorch shutdown failed", exc_info=True)
+
+            # Startup or graceful shutdown can fail before the server can clean up its workers.
+            with suppress(psutil.NoSuchProcess):
+                children = psutil.Process(process.pid).children(recursive=True)
+                for child in children:
+                    with suppress(psutil.NoSuchProcess):
+                        child.terminate()
+                _, alive = psutil.wait_procs(children, timeout=3)
+                for child in alive:
+                    with suppress(psutil.NoSuchProcess):
+                        child.kill()
+            process.kill()
+            process.wait()
+        finally:
+            self._process = None
+            self._conn_data = None

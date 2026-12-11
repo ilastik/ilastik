@@ -21,8 +21,10 @@
 
 import configparser
 import os
+import sys
 import warnings
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import List, Optional, Union
 
@@ -66,6 +68,13 @@ class RuntimeCfg:
 cfg: configparser.ConfigParser = configparser.ConfigParser()
 cfg_path: Optional[Path] = None
 runtime_cfg: RuntimeCfg = RuntimeCfg()
+
+
+def find_tiktorch_executable() -> Optional[List[str]]:
+    """Return the command for a TikTorch server installed in this Python environment."""
+    if all(find_spec(module) for module in ("tiktorch", "tiktorch.server", "torch")):
+        return [sys.executable, "-m", "tiktorch.server"]
+    return None
 
 
 def _init(path: Union[None, str, bytes, os.PathLike]) -> None:

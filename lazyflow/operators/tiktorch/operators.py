@@ -134,11 +134,13 @@ class OpTikTorchTrainClassifierBlocked(Operator):
                 axis_keys = label_slot.meta.getAxisKeys()
                 block_slicings = [
                     [
-                        slice(None)
-                        if axis == "c"
-                        else slice(dmax - dblock, dmax)
-                        if dstart + dblock > dmax
-                        else slice(dstart, dstart + dblock)
+                        (
+                            slice(None)
+                            if axis == "c"
+                            else (
+                                slice(dmax - dblock, dmax) if dstart + dblock > dmax else slice(dstart, dstart + dblock)
+                            )
+                        )
                         for dstart, dblock, dmax, axis in zip(block_start, block_shape, label_shape, axis_keys)
                     ]
                     for block_start in block_starts
@@ -268,9 +270,6 @@ class OpTikTorchClassifierPredict(Operator):
         # Pad the data
         input_data = numpy.pad(input_data, padding, mode="reflect")
 
-        try:
-            result[...] = session.predict([input_data], [predictions_roi], [axistags])[0]
-        except Exception:
-            logger.exception(f"Prediction failed with exception.")
+        result[...] = session.predict([input_data], [predictions_roi], [axistags])[0]
 
         return result

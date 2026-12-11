@@ -26,10 +26,10 @@ Eventually it could be integrated to the bioimageio packages.
 from __future__ import annotations
 
 from functools import partial
-import pathlib
-import tempfile
+from io import BytesIO
 import warnings
 from typing_extensions import TypeGuard, assert_never
+from zipfile import ZipFile
 
 import numpy as np
 from typing import Callable, Sequence, Union, List, Literal, Mapping, Optional
@@ -73,10 +73,8 @@ SPEC_TO_VIGRA: Mapping[SPEC_AXES_KEYS, VIGRA_AXES_KEYS] = {spec: vigra for vigra
 
 
 def get_model_descr_from_model_bytes(model_bytes: bytes) -> ResourceDescr:
-    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as _tmp_file:
-        _tmp_file.write(model_bytes)
-        temp_file_path = pathlib.Path(_tmp_file.name)
-    model_descr = load_description(temp_file_path, format_version="latest")
+    # The descriptor keeps the archive available for its relative file references.
+    model_descr = load_description(ZipFile(BytesIO(model_bytes)), format_version="latest")
     if isinstance(model_descr, InvalidDescr):
         raise ValueError(f"Failed to load valid model descriptor {model_descr.validation_summary}")
     return model_descr

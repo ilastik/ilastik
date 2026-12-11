@@ -246,26 +246,23 @@ class ModelSession:
             for t, at, ati in zip(tensors, axistags, input_axes)
         ]
 
-        try:
-            current_rq = Request._current_request()
-            pb_tensors = [
-                converters.numpy_to_pb_tensor(self.input_descr.id, t, axistags=self.input_axes_spec_format)
-                for t in reordered_tensors
-            ]
-            resp = self.tiktorchClient.Predict.future(
-                utils_pb2.PredictRequest(
-                    modelSessionId=utils_pb2.ModelSession(id=self.__session.id),
-                    tensors=pb_tensors,
-                )
+        current_rq = Request._current_request()
+        pb_tensors = [
+            converters.numpy_to_pb_tensor(self.input_descr.id, t, axistags=self.input_axes_spec_format)
+            for t in reordered_tensors
+        ]
+        response = self.tiktorchClient.Predict.future(
+            utils_pb2.PredictRequest(
+                modelSessionId=utils_pb2.ModelSession(id=self.__session.id),
+                tensors=pb_tensors,
             )
-            resp.add_done_callback(lambda o: current_rq._wake_up())
+        )
+        if current_rq is not None:
+            response.add_done_callback(lambda _: current_rq._wake_up())
             current_rq._suspend()
-            resp = resp.result()
-            assert len(resp.tensors) == len(output_axes)
-            results = [converters.pb_tensor_to_numpy(t) for t in resp.tensors]
-        except Exception:
-            logger.exception(f"Predict call failed with exception.")
-            return 0
+        resp = response.result()
+        assert len(resp.tensors) == len(output_axes)
+        results = [converters.pb_tensor_to_numpy(t) for t in resp.tensors]
 
         logger.debug(f"Obtained a predicted block of shape {[r.shape for r in results]}.")
         # add c axis if needed
@@ -385,7 +382,14 @@ class TiktorchConnectionFactory(_base.IConnectionFactory):
         self._tikTorchClassifier = None
         self._train_model = None
         self._shutdown_sent = False
+        self._chan = None
         self._connection = None
+
+    def close(self):
+        if self._chan is not None:
+            self._chan.close()
+            self._chan = None
+            self._connection = None
 
     def shutdown(self):
         self._shutdown_sent = True

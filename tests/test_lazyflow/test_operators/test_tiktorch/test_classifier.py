@@ -1,6 +1,9 @@
+from concurrent.futures import Future
 from unittest import mock
 
+import numpy as np
 import pytest
+import vigra
 
 _ = pytest.importorskip("tiktorch", reason="These tests require tiktorch")
 
@@ -23,7 +26,9 @@ from bioimageio.spec.model.v0_5 import (
     SpaceOutputAxisWithHalo,
     WeightsDescr,
 )
+from lazyflow.operators.tiktorch import OpTikTorchClassifierPredict
 from lazyflow.operators.tiktorch.classifier import ModelSession
+from lazyflow.request import RequestError
 
 from tiktorch.proto import utils_pb2
 
@@ -122,3 +127,22 @@ def test_input_axes(pb_session, model_description):
 def test_get_output_axes(pb_session, model_description):
     model_session = ModelSession(session=pb_session, model_descr=model_description, factory=mock.Mock())
     assert model_session.output_axes == ["bxyc"]
+
+
+def test_prediction_request_propagates_server_failure(graph, pb_session, model_description):
+    failure = RuntimeError("Tile prediction failed on the server")
+    response = Future()
+    response.set_exception(failure)
+    connection = mock.Mock()
+    connection._client.Predict.future.return_value = response
+    session = ModelSession(pb_session, model_description, connection)
+
+    operator = OpTikTorchClassifierPredict(graph=graph)
+    operator.ModelSession.setValue(session)
+    operator.LabelsCount.setValue(session.num_classes)
+    operator.BlockShape.setValue((1, 1, session.num_classes))
+    operator.Image.setValue(vigra.taggedView(np.zeros((1, 1, 1), dtype=np.float32), "yxc"))
+
+    with pytest.raises(RequestError) as error:
+        operator.PMaps[:].wait()
+    assert error.value.__cause__ is failure

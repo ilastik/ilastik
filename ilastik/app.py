@@ -20,7 +20,6 @@
 ###############################################################################
 import argparse
 import faulthandler
-import importlib
 import logging
 import os
 import sys
@@ -271,14 +270,10 @@ def _check_hbp_mode(parsed_args):
 
 def _update_tiktorch_executable_location(parsed_args):
     """enable tiktorch local workflow"""
-    TIKTORCH_MODULES = ("tiktorch", "tiktorch.server", "torch")
-
     if parsed_args.tiktorch_executable and Path(parsed_args.tiktorch_executable).exists():
         tiktorch_executable = [parsed_args.tiktorch_executable]
-    elif all(importlib.util.find_spec(mod) for mod in TIKTORCH_MODULES):
-        tiktorch_executable = [sys.executable, "-m", "tiktorch.server"]
     else:
-        tiktorch_executable = None
+        tiktorch_executable = ilastik.config.find_tiktorch_executable()
 
     if tiktorch_executable:
         tiktorch_msg = "Using tiktorch executable: %s" % tiktorch_executable
