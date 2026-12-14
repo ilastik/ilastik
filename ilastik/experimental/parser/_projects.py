@@ -108,10 +108,26 @@ class ObjectClassificationFromProbabilitiesProject(_ObjectClassificationProjectB
     threshdolding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")
 
 
-class _StructuredTrackingProjectBase(_WorkflowProjectBase):
+class _TrackingProjectBase(_WorkflowProjectBase):
     tracking_feature_extraction: types.applets.TrackingFeatureExtraction = Field(alias="TrackingFeatureExtraction")
     count_classifier: types.applets.TrackingClassifier = Field(alias="CountClassification")
     division_classifier: types.applets.TrackingClassifier = Field(alias="DivisionDetection")
+
+
+class _ConservationTrackingProjectBase(_TrackingProjectBase):
+    tracking: types.applets.ConservationTracking = Field(alias="ConservationTracking")
+
+
+class ConservationTrackingFromBinaryProject(_ConservationTrackingProjectBase):
+    expected_workflow = "Automatic Tracking Workflow (Conservation Tracking) from binary image"
+
+
+class ConservationTrackingFromPredictionProject(_ConservationTrackingProjectBase):
+    expected_workflow = "Automatic Tracking Workflow (Conservation Tracking) from prediction image"
+    thresholding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")
+
+
+class _StructuredTrackingProjectBase(_TrackingProjectBase):
     tracking: types.applets.StructuredTracking = Field(alias="StructuredTracking")
 
 

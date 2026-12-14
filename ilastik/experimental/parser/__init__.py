@@ -19,6 +19,8 @@
 #          http://ilastik.org/license.html
 ###############################################################################
 from ._projects import AutocontextProject as AutocontextProject
+from ._projects import ConservationTrackingFromBinaryProject as ConservationTrackingFromBinaryProject
+from ._projects import ConservationTrackingFromPredictionProject as ConservationTrackingFromPredictionProject
 from ._projects import NeuralNetworkClassificationProject as NeuralNetworkClassificationProject
 from ._projects import PixelClassificationProject as PixelClassificationProject
 from ._projects import TrainableDomainAdaptationProject as TrainableDomainAdaptationProject

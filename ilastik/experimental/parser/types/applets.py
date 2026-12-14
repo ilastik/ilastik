@@ -303,9 +303,11 @@ class TrackingParameters(BaseModel):
     solver: H5Literal[Literal["Flow-based", "ILP"]] = "Flow-based"
 
 
-class StructuredTracking(BaseModel):
+class ConservationTracking(BaseModel):
     parameters: TrackingParameters = Field(alias="Parameters")
 
+
+class StructuredTracking(ConservationTracking):
     @model_validator(mode="before")
     @classmethod
     def _read_tracking_weights(cls, data: Any) -> Any:
