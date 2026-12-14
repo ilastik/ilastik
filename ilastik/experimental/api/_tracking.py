@@ -27,20 +27,21 @@ import xarray
 from ilastik.applets.trackingFeatureExtraction.opTrackingFeatureExtraction import OpTrackingFeatureExtraction
 from ilastik.experimental import parser
 from ilastik.experimental.api._pipelines import _ObjectsPipeline, _ThresholdingPipeline, as_vigra_array
-from ilastik.experimental.parser._projects import _StructuredTrackingProjectBase
+from ilastik.experimental.parser._projects import _ConservationTrackingProjectBase, _StructuredTrackingProjectBase
 from ilastik.experimental.parser.types.applets import TrackingParameters
 from ilastik.utility.progress import DefaultProgressVisitor
 
 
-
-class _StructuredTrackingPipeline(_ObjectsPipeline):
-    def __init__(self, project: _StructuredTrackingProjectBase):
+class _TrackingPipeline(_ObjectsPipeline):
+    def __init__(self, project: _ConservationTrackingProjectBase | _StructuredTrackingProjectBase):
         super().__init__()
         # HyTra and the flow solver are optional for users of the other APIs.
         from ilastik.applets.tracking.conservation.opConservationTracking import OpConservationTracking
 
         parameters = project.tracking.parameters
-        if parameters.with_classifier_prior and project.count_classifier.classifier is None:
+        if not parameters.with_classifier_prior:
+            raise NotImplementedError("The tracking solver requires the object count classifier prior")
+        if project.count_classifier.classifier is None:
             raise ValueError("The object count prior requires a trained object count classifier")
         if parameters.with_divisions and project.division_classifier.classifier is None:
             raise ValueError("Tracking with divisions requires a trained division classifier")
@@ -52,17 +53,15 @@ class _StructuredTrackingPipeline(_ObjectsPipeline):
         features.FeatureNamesVigra.setValue(names["vigra_features"])
         features.FeatureNamesDivision.setValue(names["division_features"])
 
-        # Structured learning changes the weights. Its tracking and lineage-image
-        # operators are inherited from conservation tracking.
+        # Both workflows solve the same tracking problem once their weights are set.
         self._tracking = OpConservationTracking(graph=self._graph)
         self._tracking.RawImage.connect(features.RawImage)
         self._tracking.LabelImage.connect(features.LabelImage)
         self._tracking.ObjectFeatures.connect(features.RegionFeaturesVigra)
         self._tracking.ComputedFeatureNames.connect(features.FeatureNamesVigra)
-        if parameters.with_classifier_prior:
-            self._tracking.NumLabels.setValue(project.count_classifier.label_count)
-            count = self._setup_object_predictor(project.count_classifier, features.RegionFeaturesVigra)
-            self._tracking.DetectionProbabilities.connect(count.Probabilities)
+        self._tracking.NumLabels.setValue(project.count_classifier.label_count)
+        count = self._setup_object_predictor(project.count_classifier, features.RegionFeaturesVigra)
+        self._tracking.DetectionProbabilities.connect(count.Probabilities)
         if parameters.with_divisions:
             division = self._setup_object_predictor(project.division_classifier, features.RegionFeaturesAll)
             self._tracking.DivisionProbabilities.connect(division.Probabilities)
@@ -124,7 +123,70 @@ class _StructuredTrackingPipeline(_ObjectsPipeline):
         return xarray.DataArray(numpy.asarray(ordered), dims=tuple(self._output_axes))
 
 
-class StructuredTrackingFromBinaryPipeline(_StructuredTrackingPipeline):
+class _TrackingFromBinaryPipeline(_TrackingPipeline):
+    def get_tracking_result(
+        self, raw_data: vigra.VigraArray | xarray.DataArray, binary_image: vigra.VigraArray | xarray.DataArray
+    ) -> xarray.DataArray:
+        """Return the lineage-ID image for a raw movie and its single-channel segmentation.
+
+        The result uses the project's raw axis order with a singleton channel axis.
+        Zero denotes background, one denotes a false detection, and higher IDs identify lineages.
+        """
+        return self._get_tracking_result(raw_data, binary_image)
+
+
+class _TrackingFromPredictionPipeline(_ThresholdingPipeline, _TrackingPipeline):
+    def __init__(
+        self, project: parser.ConservationTrackingFromPredictionProject | parser.StructuredTrackingFromPredictionProject
+    ):
+        super().__init__(project)
+        self._setup_threshold(project.thresholding)
+
+    def get_tracking_result(
+        self, raw_data: vigra.VigraArray | xarray.DataArray, prediction_maps: vigra.VigraArray | xarray.DataArray
+    ) -> xarray.DataArray:
+        """Return the lineage-ID image for a raw movie and its pixel probability maps.
+
+        Float probability maps normally use [0, 1] and uint8 maps [0, 255].
+        A DataArray's drange attribute can supply the input's intensity range.
+        The result uses the project's raw axis order with a singleton channel axis.
+        """
+        return self._get_tracking_result(raw_data, prediction_maps)
+
+
+class ConservationTrackingFromBinaryPipeline(_TrackingFromBinaryPipeline):
+    """Track connected objects using a conservation tracking project's saved settings.
+
+    Construct the pipeline once and pass a tagged raw movie and binary mask for
+    each inference call. Both inputs must cover the same frames and spatial extent.
+
+    >>> pipeline = ConservationTrackingFromBinaryPipeline.from_ilp_file("tracking.ilp")
+    >>> lineages = pipeline.get_tracking_result(raw_data=raw, binary_image=mask)
+    """
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "ConservationTrackingFromBinaryPipeline":
+        """Load a conservation tracking project configured to accept binary images."""
+        return cls(parser.ConservationTrackingFromBinaryProject.from_ilp_file(path))
+
+
+class ConservationTrackingFromPredictionPipeline(_TrackingFromPredictionPipeline):
+    """Segment probability maps and track objects using a conservation tracking project's saved settings.
+
+    Construct the pipeline once and pass a tagged raw movie and its probability
+    maps for each inference call. The project selects the foreground channel.
+
+    >>> pipeline = ConservationTrackingFromPredictionPipeline.from_ilp_file("tracking.ilp")
+    >>> lineages = pipeline.get_tracking_result(raw_data=raw, prediction_maps=maps)
+    """
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "ConservationTrackingFromPredictionPipeline":
+        """Load a conservation tracking project configured to accept probability maps."""
+        return cls(parser.ConservationTrackingFromPredictionProject.from_ilp_file(path))
+
+
+class StructuredTrackingFromBinaryPipeline(_TrackingFromBinaryPipeline):
     """Track connected objects using a structured learning project's saved tracking settings.
 
     Construct the pipeline once and pass a tagged raw movie and binary mask for
@@ -139,18 +201,8 @@ class StructuredTrackingFromBinaryPipeline(_StructuredTrackingPipeline):
         """Load a Structured Learning Tracking Workflow from binary image project."""
         return cls(parser.StructuredTrackingFromBinaryProject.from_ilp_file(path))
 
-    def get_tracking_result(
-        self, raw_data: vigra.VigraArray | xarray.DataArray, binary_image: vigra.VigraArray | xarray.DataArray
-    ) -> xarray.DataArray:
-        """Return the lineage-ID image for a raw movie and its single-channel segmentation.
 
-        The result uses the project's raw axis order with a singleton channel axis.
-        Zero denotes background, one denotes a false detection, and higher IDs identify lineages.
-        """
-        return self._get_tracking_result(raw_data, binary_image)
-
-
-class StructuredTrackingFromPredictionPipeline(_ThresholdingPipeline, _StructuredTrackingPipeline):
+class StructuredTrackingFromPredictionPipeline(_TrackingFromPredictionPipeline):
     """Segment probability maps and track objects using a structured learning project's saved settings.
 
     Construct the pipeline once and pass a tagged raw movie and its probability
@@ -164,18 +216,3 @@ class StructuredTrackingFromPredictionPipeline(_ThresholdingPipeline, _Structure
     def from_ilp_file(cls, path: str | Path) -> "StructuredTrackingFromPredictionPipeline":
         """Load a Structured Learning Tracking Workflow from prediction image project."""
         return cls(parser.StructuredTrackingFromPredictionProject.from_ilp_file(path))
-
-    def __init__(self, project: parser.StructuredTrackingFromPredictionProject):
-        super().__init__(project)
-        self._setup_threshold(project.thresholding)
-
-    def get_tracking_result(
-        self, raw_data: vigra.VigraArray | xarray.DataArray, prediction_maps: vigra.VigraArray | xarray.DataArray
-    ) -> xarray.DataArray:
-        """Return the lineage-ID image for a raw movie and its pixel probability maps.
-
-        Float probability maps normally use [0, 1] and uint8 maps [0, 255].
-        A DataArray's drange attribute can supply the input's intensity range.
-        The result uses the project's raw axis order with a singleton channel axis.
-        """
-        return self._get_tracking_result(raw_data, prediction_maps)
