@@ -29,6 +29,7 @@ from hytra.core.jsongraph import (
     getMappingsBetweenUUIDsAndTraxels,
 )
 from hytra.core.ilastikhypothesesgraph import IlastikHypothesesGraph
+from hytra.core.hypothesesgraph import HypothesesGraph
 from hytra.core.fieldofview import FieldOfView
 from hytra.core.ilastikmergerresolver import IlastikMergerResolver
 from hytra.core.probabilitygenerator import ProbabilityGenerator
@@ -57,6 +58,14 @@ except ImportError:
 
 
 RANDOM_SEED_MERGER = 42
+
+
+class _HypothesesGraphWithEmptyFrames(IlastikHypothesesGraph):
+    def _buildFrameKdTree(self, traxelDict):
+        if not traxelDict:
+            # No neighbor IDs to look up, and sklearn requires samples to build a tree.
+            return None, []
+        return super()._buildFrameKdTree(traxelDict)
 
 
 class OpConservationTracking(Operator):
@@ -283,6 +292,9 @@ class OpConservationTracking(Operator):
             with_div=withDivisions,
             with_classifier_prior=withClassifierPrior,
         )
+        if not traxelstore.TraxelsPerFrame:
+            # HyTra needs a first and last detection to build its search trees.
+            return HypothesesGraph()
 
         def constructFov(shape, t0, t1, scale=[1, 1, 1]):
             [xshape, yshape, zshape] = shape
@@ -293,7 +305,16 @@ class OpConservationTracking(Operator):
 
         fieldOfView = constructFov((x_range[1], y_range[1], z_range[1]), time_range[0], time_range[-1] + 1, scales)
 
-        hypothesesGraph = IlastikHypothesesGraph(
+        graph_type = IlastikHypothesesGraph
+        frames = traxelstore.TraxelsPerFrame
+        # HyTra slides its neighbor trees forward one frame at a time. An
+        # interior gap must occupy a position or later trees get the wrong time.
+        first_frame, last_frame = min(frames), max(frames)
+        if len(frames) < last_frame - first_frame + 1:
+            for t in range(first_frame, last_frame + 1):
+                frames.setdefault(t, {})
+            graph_type = _HypothesesGraphWithEmptyFrames
+        hypothesesGraph = graph_type(
             probabilityGenerator=traxelstore,
             timeRange=(time_range[0], time_range[-1] + 1),
             maxNumObjects=maxObj,
@@ -333,8 +354,8 @@ class OpConservationTracking(Operator):
         )
 
         # Check if graph contains mergers, otherwise skip merger resolving
-        if not mergerResolver.mergerNum:
-            logger.info("Graph contains no mergers. Skipping merger resolving.")
+        if not mergerResolver.mergerNum or not mergerResolver.unresolvedGraph:
+            logger.info("Graph contains no linked mergers. Skipping merger resolving.")
         else:
             # Fit and refine merger nodes using a GMM
             # It has to be done per time-step in order to aviod loading the whole video on RAM
@@ -518,6 +539,9 @@ class OpConservationTracking(Operator):
                 )
 
         hypothesesGraph = self._createHypothesesGraph()
+        if hypothesesGraph.countNodes() == 0:
+            self._setTrackingSolution({}, {})
+            return hypothesesGraph.getSolutionDictionary()
         hypothesesGraph.allowLengthOneTracks = True
 
         if withTracklets:
@@ -532,6 +556,10 @@ class OpConservationTracking(Operator):
         weights = trackingGraph.weightsListToDict(
             [transWeight, detWeight, divWeight, appearance_cost, disappearance_cost]
         )
+        if solverName == "Flow-based" and not model["linkingHypotheses"]:
+            # A movie with isolated detections, or one continuous tracklet,
+            # has no transition features for the solver to weight.
+            del weights["weights"][0]
 
         stepStr = solverName + " tracking solver"
         self.progressVisitor.showState(stepStr)
@@ -567,30 +595,23 @@ class OpConservationTracking(Operator):
             self.progressVisitor.showState(stepStr)
             resolvedMergersDict = self._resolveMergers(hypothesesGraph, model, randomSeedMerger=randomSeedMerger)
 
-        # Set value of resolved mergers slot (Should be empty if mergers are disabled)
-        self.ResolvedMergers.setValue(resolvedMergersDict, check_changed=False)
-
         # Computing tracking lineage IDs from within Hytra
         hypothesesGraph.computeLineage()
+        hypothesesGraph = hypothesesGraph.referenceTraxelGraph if withTracklets else hypothesesGraph
+        self._setTrackingSolution(hypothesesGraph, resolvedMergersDict)
+        return result
 
+    def _setTrackingSolution(self, hypothesesGraph, resolvedMergersDict):
+        self.ResolvedMergers.setValue(resolvedMergersDict, check_changed=False)
+        self.HypothesesGraph.setValue(hypothesesGraph, check_changed=False)
         if self.progressWindow is not None:
             self.progressWindow.onTrackDone()
         self.progressVisitor.showProgress(1.0)
-        # Uncomment to export a hypothese graph diagram
-        # logger.info("Exporting hypotheses graph diagram")
-        # from hytra.util.hypothesesgraphdiagram import HypothesesGraphDiagram
-        # hgv = HypothesesGraphDiagram(hypothesesGraph._graph, timeRange=(0, 10), fileName='HypothesesGraph.png' )
-
-        # Set value of hypotheses grap slot (use referenceTraxelGraph if using tracklets)
-        hypothesesGraph = hypothesesGraph.referenceTraxelGraph if withTracklets else hypothesesGraph
-        self.HypothesesGraph.setValue(hypothesesGraph, check_changed=False)
 
         # Set all the output slots dirty (See execute() function)
         self.Output.setDirty()
         self.MergerOutput.setDirty()
         self.RelabeledImage.setDirty()
-
-        return result
 
     def propagateDirty(self, inputSlot, subindex, roi):
         if inputSlot is self.LabelImage:
@@ -976,8 +997,6 @@ class OpConservationTracking(Operator):
         :return: True if there is a tracking solution available, False otherwise
         """
         hypothesesGraph = self.HypothesesGraph.value
-
-        from hytra.core.hypothesesgraph import HypothesesGraph
 
         if isinstance(hypothesesGraph, HypothesesGraph):
             hypothesesGraph = hypothesesGraph.referenceTraxelGraph if hypothesesGraph.withTracklets else hypothesesGraph
