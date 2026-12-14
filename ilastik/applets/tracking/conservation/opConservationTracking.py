@@ -529,7 +529,6 @@ class OpConservationTracking(Operator):
         model = trackingGraph.model
         model["settings"]["allowLengthOneTracks"] = True
 
-        detWeight = 10.0  # FIXME: Should we store this weight in the parameters slot?
         weights = trackingGraph.weightsListToDict(
             [transWeight, detWeight, divWeight, appearance_cost, disappearance_cost]
         )
@@ -549,7 +548,9 @@ class OpConservationTracking(Operator):
                 weights["weights"] = [float(w) for w in weights["weights"]]
                 result = dpct.trackFlowBased(model, weights)
 
-        elif solverName == "ILP" and mht:
+        elif solverName == "ILP":
+            if mht is None:
+                raise ValueError("ILP tracking requires the CPLEX or Gurobi tracking solver")
             result = mht.track(model, weights)
         else:
             raise ValueError("Invalid tracking solver selected")
