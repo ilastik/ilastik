@@ -37,6 +37,7 @@ from ilastik.applets.objectExtraction.opObjectExtraction import (
     OpObjectExtractionBase,
     OpObjectExtractionFromLabels,
 )
+from ilastik.applets.pixelClassification.opPixelClassification import OpPredictionPipeline as OpPixelPredictionPipeline
 from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
 from ilastik.experimental import parser
 from ilastik.experimental.parser._projects import _ObjectClassificationProjectBase
@@ -63,6 +64,7 @@ class _PixelClassificationPipeline(Pipeline):
         project: parser.PixelClassificationProject | parser.TrainableDomainAdaptationProject,
         *,
         axis_order: str | None = None,
+        cached: bool = False,
     ) -> None:
         self._num_channels = project.input_data.num_channels
         self._num_spatial_dims = len(project.input_data.spatial_axes)
@@ -78,10 +80,20 @@ class _PixelClassificationPipeline(Pipeline):
             features.InputImage.connect(reorder.Output)
             self._pixel_input = reorder.Input
 
-        predict = OpClassifierPredict(graph=self._graph)
-        predict.Image.connect(features.OutputImage)
-        classifier_slot, label_count_slot = predict.Classifier, predict.LabelsCount
-        self._pixel_probabilities = predict.PMaps
+        if cached:
+            # TDA's enhancer sees forest probabilities computed on the workflow's feature cache grid.
+            cached_predict = OpPixelPredictionPipeline(graph=self._graph)
+            cached_predict.FreezePredictions.setValue(False)
+            cached_predict.InputImage.connect(features.InputImage)
+            cached_predict.FeatureImages.connect(features.OutputImage)
+            cached_predict.CachedFeatureImages.connect(features.CachedOutputImage)
+            classifier_slot, label_count_slot = cached_predict.Classifier, cached_predict.NumClasses
+            self._pixel_probabilities = cached_predict.CachedPredictionProbabilities
+        else:
+            predict = OpClassifierPredict(graph=self._graph)
+            predict.Image.connect(features.OutputImage)
+            classifier_slot, label_count_slot = predict.Classifier, predict.LabelsCount
+            self._pixel_probabilities = predict.PMaps
 
         classifier_slot.setValue(
             project.classifier.classifier, extra_meta={"classifier_factory": project.classifier.classifier_factory}
@@ -301,7 +313,7 @@ class TrainableDomainAdaptationPipeline(_PixelClassificationPipeline, _NeuralNet
 
     def __init__(self, project: parser.TrainableDomainAdaptationProject):
         super().__init__()
-        self._setup_pixel_classifier(project)
+        self._setup_pixel_classifier(project, cached=True)
         self._setup_nn(project.classifier.model_package)
         self._channels = tuple(project.classifier.selected_channels)
         self._label_count = project.classifier.label_count
