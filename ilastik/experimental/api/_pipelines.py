@@ -57,7 +57,52 @@ class Pipeline(ABC):
     def from_ilp_file(cls, path: str) -> "Pipeline": ...
 
 
-class PixelClassificationPipeline(Pipeline):
+class _PixelClassificationPipeline(Pipeline):
+    def _setup_pixel_classifier(
+        self,
+        project: parser.PixelClassificationProject | parser.TrainableDomainAdaptationProject,
+        *,
+        axis_order: str | None = None,
+    ) -> None:
+        self._num_channels = project.input_data.num_channels
+        self._num_spatial_dims = len(project.input_data.spatial_axes)
+        features = OpFeatureSelection(graph=self._graph)
+        features.FeatureIds.setValue(project.feature_matrix.feature_ids)
+        features.Scales.setValue(project.feature_matrix.scales)
+        features.SelectionMatrix.setValue(project.feature_matrix.selections)
+        features.ComputeIn2d.setValue(project.feature_matrix.compute_in_2d.tolist())
+
+        self._pixel_input = features.InputImage
+        if axis_order is not None:
+            reorder = OpReorderAxes(graph=self._graph, AxisOrder=axis_order)
+            features.InputImage.connect(reorder.Output)
+            self._pixel_input = reorder.Input
+
+        predict = OpClassifierPredict(graph=self._graph)
+        predict.Image.connect(features.OutputImage)
+        classifier_slot, label_count_slot = predict.Classifier, predict.LabelsCount
+        self._pixel_probabilities = predict.PMaps
+
+        classifier_slot.setValue(
+            project.classifier.classifier, extra_meta={"classifier_factory": project.classifier.classifier_factory}
+        )
+        label_count_slot.setValue(project.classifier.label_count)
+
+    def _set_pixel_input(self, raw: vigra.VigraArray) -> None:
+        if raw.channels != self._num_channels:
+            raise ValueError(
+                f"Number of channels mismatch. Classifier trained for {self._num_channels} but input has {raw.channels}"
+            )
+        num_spatial_in_data = sum(a.isSpatial() for a in raw.axistags)
+        if num_spatial_in_data != self._num_spatial_dims:
+            raise ValueError(
+                "Number of spatial dims doesn't match. "
+                f"Classifier trained for {self._num_spatial_dims} but input has {num_spatial_in_data}"
+            )
+        self._pixel_input.setValue(raw, check_changed=False)
+
+
+class PixelClassificationPipeline(_PixelClassificationPipeline):
     """
     Pipeline for accessing trained Pixel Classification classifiers from Python
 
@@ -105,24 +150,8 @@ class PixelClassificationPipeline(Pipeline):
         return cls(parser.PixelClassificationProject.from_ilp_file(path))
 
     def __init__(self, project: parser.PixelClassificationProject):
-        self._num_spatial_dims = len(project.input_data.spatial_axes)
-        self._num_channels = project.input_data.num_channels
-
-        graph = Graph()
-        self._reorder_op = OpReorderAxes(graph=graph, AxisOrder=ensure_channel_axis(project.input_data.axis_order))
-
-        self._feature_sel_op = OpFeatureSelection(graph=graph)
-        self._feature_sel_op.InputImage.connect(self._reorder_op.Output)
-        self._feature_sel_op.FeatureIds.setValue(project.feature_matrix.feature_ids)
-        self._feature_sel_op.Scales.setValue(project.feature_matrix.scales)
-        self._feature_sel_op.SelectionMatrix.setValue(project.feature_matrix.selections)
-        self._feature_sel_op.ComputeIn2d.setValue(project.feature_matrix.compute_in_2d.tolist())
-
-        self._predict_op = OpClassifierPredict(graph=graph)
-        self._predict_op.Classifier.setValue(project.classifier.classifier)
-        self._predict_op.Classifier.meta.classifier_factory = project.classifier.classifier_factory
-        self._predict_op.Image.connect(self._feature_sel_op.OutputImage)
-        self._predict_op.LabelsCount.setValue(project.classifier.label_count)
+        super().__init__()
+        self._setup_pixel_classifier(project, axis_order=ensure_channel_axis(project.input_data.axis_order))
 
     def predict(self, data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         warnings.warn(
@@ -138,24 +167,10 @@ class PixelClassificationPipeline(Pipeline):
         Args:
             raw_data: image with same dimensionality as in the trained project file
         """
-        raw_data = as_vigra_array(raw_data)
-        num_channels_in_data = raw_data.channels
-        if num_channels_in_data != self._num_channels:
-            raise ValueError(
-                f"Number of channels mismatch. Classifier trained for {self._num_channels} but input has {num_channels_in_data}"
-            )
-
-        num_spatial_in_data = sum(a.isSpatial() for a in raw_data.axistags)
-        if num_spatial_in_data != self._num_spatial_dims:
-            raise ValueError(
-                "Number of spatial dims doesn't match. "
-                f"Classifier trained for {self._num_spatial_dims} but input has {num_spatial_in_data}"
-            )
-
-        self._reorder_op.Input.setValue(raw_data)
-
-        probabilities = self._predict_op.PMaps.value[...]
-        return xarray.DataArray(probabilities, dims=tuple(self._predict_op.PMaps.meta.axistags.keys()))
+        with self._prediction_lock:
+            self._set_pixel_input(as_vigra_array(raw_data))
+            pmaps = self._pixel_probabilities
+            return xarray.DataArray(pmaps[:].wait(), dims=tuple(pmaps.meta.getAxisKeys()))
 
 
 class _NeuralNetworkPipeline(Pipeline):
