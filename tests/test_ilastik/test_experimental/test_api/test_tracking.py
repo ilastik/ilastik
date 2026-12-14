@@ -149,3 +149,77 @@ def test_saved_ilp_solver_receives_zero_detection_weight(prediction_inputs, monk
     assert model["linkingHypotheses"]
     assert weights["weights"][1] == 0.0
     assert pipeline._tracking.Parameters.value["max_nearest_neighbors"] == 2
+
+
+@pytest.mark.parametrize("from_predictions", [False, True], ids=["binary", "prediction"])
+def test_conservation_tracking_reuses_pipeline(data_path, tmp_path, monkeypatch, from_predictions):
+    from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict
+    from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels, ThresholdMethod
+    from ilastik.applets.tracking.conservation.opConservationTracking import OpConservationTracking
+    from ilastik.applets.trackingFeatureExtraction.opTrackingFeatureExtraction import OpTrackingFeatureExtraction
+
+    root = data_path / "inputdata"
+    project = root / "smallVideoConservationTracking.ilp"
+    raw = read_image(root / "smallVideo.h5", "data")
+    mask = read_image(root / "smallVideoSimpleSegmentation.h5") != 0
+
+    if from_predictions:
+        source, project = project, tmp_path / "prediction.ilp"
+        copyfile(source, project)
+        with h5py.File(project, "r+") as f:
+            del f["workflowName"]
+            f["workflowName"] = "Automatic Tracking Workflow (Conservation Tracking) from prediction image"
+            f["Input Data/Role Names"][1] = "Prediction Maps"
+            lane = f["Input Data/infos/lane0000"]
+            lane.move("Segmentation Image", "Prediction Maps")
+            lane["Prediction Maps/shape"] = (*mask.shape[:-1], 2)
+            settings = f.create_group("ThresholdTwoLevels")
+            settings["CurOperator"] = ThresholdMethod.SIMPLE
+            settings["Channel"] = 1
+            settings["LowThreshold"] = 0.5
+            settings["HighThreshold"] = 0.8
+            settings["MinSize"] = 0
+            settings["MaxSize"] = 1_000_000
+            for axis in "xyz":
+                settings[f"SmootherSigma/{axis}"] = 0.0
+
+        pipeline = api.ConservationTrackingFromPredictionPipeline.from_ilp_file(project)
+        probabilities = xr.concat([xr.ones_like(mask, dtype=np.float32), xr.where(mask, 0.9, 0.1)], dim="c")
+        args = {"prediction_maps": probabilities}
+    else:
+        pipeline = api.ConservationTrackingFromBinaryPipeline.from_ilp_file(project)
+        args = {"binary_image": mask.isel(c=0)}
+
+    def reject_reconstruction(operator, *args, **kwargs):
+        pytest.fail(f"{type(operator).__name__} was constructed during inference")
+
+    for operator in (OpTrackingFeatureExtraction, OpObjectPredict, OpThresholdTwoLevels, OpConservationTracking):
+        monkeypatch.setattr(operator, "__init__", reject_reconstruction)
+
+    result = pipeline.get_tracking_result(raw.transpose("c", "x", "y", "t"), **args)
+    assert result.dtype == np.uint32
+    assert result.dims == raw.dims
+    assert len(np.unique(result)) == 4  # Three lineages and background.
+    np.testing.assert_array_equal(result != 0, mask)
+
+    empty_inputs = {name: xr.zeros_like(image.isel(t=slice(0, 3))) for name, image in args.items()}
+    repeated = pipeline.get_tracking_result(raw[:3], **empty_inputs)
+    assert repeated.shape == raw[:3].shape
+    assert not repeated.any()
+
+
+def test_conservation_tracking_without_division_classifier(data_path, tmp_path):
+    root = data_path / "inputdata"
+    project = tmp_path / "without-divisions.ilp"
+    copyfile(root / "smallVideoConservationTracking.ilp", project)
+    with h5py.File(project, "r+") as f:
+        parameters = f["ConservationTracking/Parameters"]
+        parameters["withDivisions"][()] = False
+        del f["DivisionDetection/ClassifierForests"]
+
+    raw = read_image(root / "smallVideo.h5", "data")
+    mask = read_image(root / "smallVideoSimpleSegmentation.h5")
+    pipeline = api.ConservationTrackingFromBinaryPipeline.from_ilp_file(project)
+    result = pipeline.get_tracking_result(raw, mask)
+    np.testing.assert_array_equal(result != 0, mask != 0)
+    assert (result > 1).any()
