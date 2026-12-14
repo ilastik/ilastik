@@ -126,6 +126,7 @@ def test_datasetinfo_editor_widget_modifies_single_info(qtbot, png_image, empty_
     assert edited_info.nickname == "SOME_NICKNAME"
     assert edited_info.normalizeDisplay == True
     assert edited_info.drange == (10, 20)
+    assert all(type(val) is int for val in edited_info.drange)
     assert edited_info.display_mode == "alpha-modulated"
     assert isinstance(edited_info, RelativeFilesystemDatasetInfo)
     assert edited_info.filePath == Path(png_image).absolute().as_posix()
