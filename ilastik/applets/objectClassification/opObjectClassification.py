@@ -1307,7 +1307,7 @@ class OpObjectPredict(Operator):
 
             # predict the data with all the forests in parallel
             pool = RequestPool()
-            for t in times_not_cached:
+            for t in feats:
                 logger.debug("Predicting object probabilities for time step: {}".format(t))
                 req = Request(partial(predict_forest, t))
                 pool.add(req)

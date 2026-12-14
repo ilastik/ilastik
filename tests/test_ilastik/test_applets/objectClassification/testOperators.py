@@ -376,6 +376,15 @@ class TestOpObjectPredict(unittest.TestCase):
         self.assertTrue(np.all(preds[0] == np.array([0, 1, 2])))
         self.assertTrue(np.all(preds[1] == np.array([0, 1, 1, 2])))
 
+    def test_probabilities_with_empty_frame(self):
+        labels = segImage()
+        labels[1] = 0
+        self.featsop.LabelVolume.setValue(labels)
+
+        probs = self.op.Probabilities([0, 1]).wait()
+        np.testing.assert_array_equal(probs[0][1:].argmax(axis=1), [0, 1])
+        np.testing.assert_array_equal(probs[1], [[0, 0]])
+
     def test_probabilities(self):
         ###
         # test whether the probability channel slots and the total probability slot return the same values
