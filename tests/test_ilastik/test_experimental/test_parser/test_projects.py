@@ -11,6 +11,7 @@ from ilastik.experimental.parser import (
     NeuralNetworkClassificationProject,
     ObjectClassificationFromSegmentationProject,
     PixelClassificationProject,
+    TrainableDomainAdaptationProject,
 )
 from ilastik.experimental.parser.types.applets import InputData, ProjectBase
 from lazyflow.classifiers.parallelVigraRfLazyflowClassifier import (
@@ -43,6 +44,25 @@ def test_neural_network_project_requires_local_workflow_and_model(data_path, mis
             error = r"Neural Network Classification \(Local\)"
         with pytest.raises(ValidationError, match=error):
             NeuralNetworkClassificationProject.model_validate(f, context={"ilp_file": path})
+
+
+def test_tda_project_loads_both_classifiers(tda_project_path):
+    project = TrainableDomainAdaptationProject.from_ilp_file(tda_project_path)
+
+    assert project.input_data.spatial_axes == "zyx"
+    assert isinstance(project.classifier.classifier, ParallelVigraRfLazyflowClassifier)
+    assert project.classifier.selected_channels == [1]
+    with ZipFile(BytesIO(project.classifier.model_package)) as package:
+        assert {"rdf.yaml", "weights.pt"}.issubset(package.namelist())
+
+
+def test_tda_project_loads_beta_workflow_and_empty_selection(tda_project_path):
+    with h5py.File(tda_project_path, "r+") as f:
+        f["workflowName"][()] = "Trainable Domain Adaptation (Local) (beta)"
+        f["TrainableDomainAdaptation/SelectedChannels"].attrs["isEmpty"] = True
+
+    project = TrainableDomainAdaptationProject.from_ilp_file(tda_project_path)
+    assert project.classifier.selected_channels == []
 
 
 def test_object_classifier_feature_subset(data_path):

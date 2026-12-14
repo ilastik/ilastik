@@ -28,10 +28,24 @@ from pydantic import Field, field_validator, model_validator
 from . import types
 
 
-class PixelClassificationProject(types.applets.ProjectBase):
+class _PixelClassificationProjectBase(types.applets.ProjectBase):
     input_data: types.applets.InputData = Field(alias="Input Data")
     feature_matrix: types.applets.FeatureSelection = Field(alias="FeatureSelections")
+
+
+class PixelClassificationProject(_PixelClassificationProjectBase):
     classifier: types.applets.PixelClassification = Field(alias="PixelClassification")
+
+
+class TrainableDomainAdaptationProject(_PixelClassificationProjectBase):
+    classifier: types.applets.TrainableDomainAdaptation = Field(alias="TrainableDomainAdaptation")
+
+    @field_validator("workflow_name")
+    @classmethod
+    def _check_workflow(cls, name: types.applets.WorkflowName) -> types.applets.WorkflowName:
+        if name not in ("Trainable Domain Adaptation (Local)", "Trainable Domain Adaptation (Local) (beta)"):
+            raise ValueError(f"Expected a Trainable Domain Adaptation (Local) workflow, got {name!r}")
+        return name
 
 
 class AutocontextProject(types.applets.ProjectBase):

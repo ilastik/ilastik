@@ -178,9 +178,23 @@ class PixelClassification(ClassifierBase):
     storage_version: H5String | None = Field(default=None, alias="StorageVersion")
 
 
-class NeuralNetworkClassification(BaseModel):
+class _BioImageIOModel(BaseModel):
     model_package: Annotated[bytes, BeforeValidator(lambda dataset: dataset[()].tobytes())] = Field(alias="BIOModel")
+
+
+class NeuralNetworkClassification(_BioImageIOModel):
     label_names: List[str] = Field(default_factory=list, alias="LabelNames")
+
+
+def _read_selected_channels(dataset: h5py.Dataset) -> list[int]:
+    # SerialListSlot writes a placeholder element for an empty selection.
+    return [] if dataset.attrs.get("isEmpty", False) else dataset[()].tolist()
+
+
+class TrainableDomainAdaptation(PixelClassification, _BioImageIOModel):
+    selected_channels: Annotated[list[int], BeforeValidator(_read_selected_channels)] = Field(
+        default_factory=list, alias="SelectedChannels"
+    )
 
 
 class ObjectClassificationClassifier(ClassifierBase):

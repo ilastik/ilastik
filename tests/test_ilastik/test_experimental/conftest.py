@@ -1,5 +1,7 @@
+from shutil import copyfile
 from zipfile import ZipFile
 
+import h5py
 import pytest
 
 from . import types
@@ -43,3 +45,21 @@ def test_data_lookup(data_path, tmpdir_factory) -> types.ApiTestDataLookup:
             pytest.fail(fail_msg)
 
         return types.ApiTestDataLookup(path_by_name)
+
+
+@pytest.fixture
+def tda_project_path(data_path, test_data_lookup, tmp_path):
+    # TDA stores both classifiers in one applet group. Assemble that layout from
+    # the existing trained pixel classifier and the small test network.
+    pixel_project = test_data_lookup.find_project(types.TestProjects.PIXEL_CLASS_3D)
+    path = tmp_path / "tda.ilp"
+    copyfile(pixel_project, path)
+    model_path = data_path / "inputdata" / "NNLocaBatch-141b22-biov05-2d1c.ilp"
+    with h5py.File(path, "r+") as project, h5py.File(model_path, "r") as neural_network:
+        del project["workflowName"]
+        project["workflowName"] = "Trainable Domain Adaptation (Local)"
+        project.move("PixelClassification", "TrainableDomainAdaptation")
+        classifier = project["TrainableDomainAdaptation"]
+        neural_network.copy("NNClassApplet/BIOModel", classifier)
+        classifier.create_dataset("SelectedChannels", data=[1], dtype="int64")
+    return path
