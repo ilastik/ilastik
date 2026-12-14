@@ -11,9 +11,11 @@ from ilastik.experimental.parser import (
     NeuralNetworkClassificationProject,
     ObjectClassificationFromSegmentationProject,
     PixelClassificationProject,
+    StructuredTrackingFromBinaryProject,
+    StructuredTrackingFromPredictionProject,
     TrainableDomainAdaptationProject,
 )
-from ilastik.experimental.parser.types.applets import InputData, ProjectBase
+from ilastik.experimental.parser.types.applets import InputData, ProjectBase, StructuredTracking
 from lazyflow.classifiers.parallelVigraRfLazyflowClassifier import (
     ParallelVigraRfLazyflowClassifier,
     ParallelVigraRfLazyflowClassifierFactory,
@@ -77,6 +79,99 @@ def test_object_classifier_feature_subset(data_path):
     assert extracted.keys() - selected.keys() == {"2D Skeleton Features"}
     assert selected["Standard Object Features"] == extracted["Standard Object Features"]
     assert any(feature.margin is not None for feature in selected["Standard Object Features"].values())
+
+
+@pytest.mark.parametrize(
+    "filename, project_type, division_weight",
+    [
+        ("mitocheckStructuredLearningTrackingHytraWithDivisions.ilp", StructuredTrackingFromPredictionProject, 0.13886),
+        (
+            "cell_tracking_challenge_15/Fluo-N2DH-SIM/01/learning-with-segmentation-gt-2017-01-17.ilp",
+            StructuredTrackingFromBinaryProject,
+            0.29712,
+        ),
+    ],
+)
+def test_tracking_project(data_path, filename, project_type, division_weight):
+    project = project_type.from_ilp_file(data_path / "inputdata" / filename)
+
+    assert project.tracking.parameters.division_weight == pytest.approx(division_weight)
+    assert project.tracking.parameters.scales == (1, 1, 1)
+    assert isinstance(project.count_classifier.classifier, ParallelVigraRfLazyflowClassifier)
+    assert isinstance(project.division_classifier.classifier, ParallelVigraRfLazyflowClassifier)
+    assert project.count_classifier.label_count == 2
+    assert "Cell Division Features" in project.division_classifier.selected_features
+    assert "Cell Division Features" in project.tracking_feature_extraction.division_features
+    assert "RegionCenter" in project.tracking_feature_extraction.vigra_features["Standard Object Features"]
+
+
+@pytest.mark.parametrize("method, threshold, core_channel", [(0, 0.5, 0), (1, 0.2, 1)])
+def test_tracking_project_reads_legacy_settings(data_path, method, threshold, core_channel):
+    path = data_path / "inputdata" / "mitocheckStructuredLearningTracking.ilp"
+    with h5py.File(BytesIO(path.read_bytes()), "r+") as f:
+        f["ThresholdTwoLevels/CurOperator"][()] = method
+        project = StructuredTrackingFromPredictionProject.model_validate(f, context={"ilp_file": path})
+
+    assert project.tracking.parameters.detection_weight == pytest.approx(0.7222483426519736)
+    assert project.thresholding.low_threshold == threshold
+    assert project.thresholding.core_channel == core_channel
+
+
+def test_tracking_parameters_use_saved_inference_settings(data_path):
+    path = data_path / "inputdata" / "mitocheckStructuredLearningTrackingHytraWithDivisions.ilp"
+    with h5py.File(BytesIO(path.read_bytes()), "r+") as f:
+        tracking = f["StructuredTracking"]
+        params = tracking["Parameters"]
+        # The GUI can save weights after learning without rerunning the solver.
+        params["detWeight"][()] = 5.0
+        del params["divWeight"]
+        del tracking["TransitionWeight"]
+        params["transWeight"][()] = 0.25
+        tracking["AppearanceWeight/0000"][()] = 0.125
+        tracking["DisappearanceWeight/0000"][()] = 0.75
+        params["max_nearest_neighbors"][()] = 4
+        params["maxNearestNeighbors"][()] = 1
+        params["numFramesPerSplit"][()] = 5
+
+        model = StructuredTracking.model_validate(tracking).parameters
+        assert model.detection_weight == 0.0
+        assert model.division_weight == pytest.approx(0.13886)
+        assert model.transition_weight == 0.25
+        assert model.appearance_cost == 0.125
+        assert model.disappearance_cost == 0.75
+        assert model.max_nearest_neighbors == 4
+        assert model.frames_per_split == 5
+        assert model.solver == "Flow-based"
+
+        del params["max_nearest_neighbors"]
+        assert StructuredTracking.model_validate(tracking).parameters.max_nearest_neighbors == 1
+        del params["solver"]
+        params["solver"] = "unrecognized"
+        with pytest.raises(ValidationError, match="solver"):
+            StructuredTracking.model_validate(tracking)
+
+
+def test_tracking_project_without_classifier_priors(data_path):
+    path = data_path / "inputdata" / "mitocheckStructuredLearningTracking.ilp"
+    with h5py.File(BytesIO(path.read_bytes()), "r+") as f:
+        for applet in ("DivisionDetection", "CountClassification"):
+            del f[applet]["ClassifierForests"]
+            f[applet]["LabelNames"].attrs["isEmpty"] = True
+        f["StructuredTracking/Parameters/withClassifierPrior"][()] = False
+        f["StructuredTracking/Parameters/withDivisions"][()] = False
+        del f["StructuredTracking/Parameters/cplex_timeout"]
+        f["StructuredTracking/Parameters/cplex_timeout"] = 20
+        project = StructuredTrackingFromPredictionProject.model_validate(f, context={"ilp_file": path})
+
+    assert project.division_classifier.classifier is None
+    assert project.count_classifier.label_names == []
+    assert project.tracking.parameters.cplex_timeout == 20
+
+
+def test_tracking_project_requires_matching_workflow(data_path):
+    path = data_path / "inputdata" / "mitocheckStructuredLearningTrackingHytraWithDivisions.ilp"
+    with pytest.raises(ValidationError, match="Expected 'Structured Learning Tracking Workflow from binary image'"):
+        StructuredTrackingFromBinaryProject.from_ilp_file(path)
 
 
 @pytest.mark.parametrize(

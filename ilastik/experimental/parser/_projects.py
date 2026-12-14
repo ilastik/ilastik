@@ -69,12 +69,10 @@ class NeuralNetworkClassificationProject(types.applets.ProjectBase):
         return name
 
 
-class _ObjectClassificationProjectBase(types.applets.ProjectBase):
+class _WorkflowProjectBase(types.applets.ProjectBase):
     expected_workflow: ClassVar[types.applets.WorkflowName]
 
     input_data: types.applets.InputData = Field(alias="Input Data")
-    object_extraction: types.applets.ObjectExtraction = Field(alias="ObjectExtraction")
-    classifier: types.applets.ObjectClassificationClassifier = Field(alias="ObjectClassification")
 
     @field_validator("workflow_name")
     @classmethod
@@ -82,6 +80,11 @@ class _ObjectClassificationProjectBase(types.applets.ProjectBase):
         if name != cls.expected_workflow:
             raise ValueError(f"Expected {cls.expected_workflow!r}, got {name!r}")
         return name
+
+
+class _ObjectClassificationProjectBase(_WorkflowProjectBase):
+    object_extraction: types.applets.ObjectExtraction = Field(alias="ObjectExtraction")
+    classifier: types.applets.ObjectClassificationClassifier = Field(alias="ObjectClassification")
 
     @model_validator(mode="before")
     @classmethod
@@ -103,3 +106,19 @@ class ObjectClassificationFromLabelImageProject(_ObjectClassificationProjectBase
 class ObjectClassificationFromProbabilitiesProject(_ObjectClassificationProjectBase):
     expected_workflow = "Object Classification (from prediction image)"
     threshdolding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")
+
+
+class _StructuredTrackingProjectBase(_WorkflowProjectBase):
+    tracking_feature_extraction: types.applets.TrackingFeatureExtraction = Field(alias="TrackingFeatureExtraction")
+    count_classifier: types.applets.TrackingClassifier = Field(alias="CountClassification")
+    division_classifier: types.applets.TrackingClassifier = Field(alias="DivisionDetection")
+    tracking: types.applets.StructuredTracking = Field(alias="StructuredTracking")
+
+
+class StructuredTrackingFromBinaryProject(_StructuredTrackingProjectBase):
+    expected_workflow = "Structured Learning Tracking Workflow from binary image"
+
+
+class StructuredTrackingFromPredictionProject(_StructuredTrackingProjectBase):
+    expected_workflow = "Structured Learning Tracking Workflow from prediction image"
+    thresholding: types.applets.ThresholdTwoLevels = Field(alias="ThresholdTwoLevels")
