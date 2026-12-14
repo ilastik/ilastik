@@ -5,7 +5,6 @@ import vigra
 import numpy
 import logging
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -72,17 +71,9 @@ class VigraConvexHullObjFeats3D(ObjectFeaturesPlugin):
         except:
             return dict()
 
-        # find the number of objects
-        try:
-            nobj = result[features[0]].shape[0]
-        except Exception as e:
-            logger.error(
-                "Feature name not found in computed features.\n"
-                "Your project file might be using obsolete features.\n"
-                "Please select new features, and re-train your classifier.\n"
-                "(Exception was: {})".format(e)
-            )
-            raise  # FIXME: Consider using Python 3 raise ... from ... syntax here.
+        # Vigra computes InputVolume for every label, even if the project's
+        # first requested feature has an obsolete name.
+        nobj = len(result["InputVolume"])
 
         # NOTE: this removes the background object!!!
         # The background object is always present (even if there is no 0 label) and is always removed here
