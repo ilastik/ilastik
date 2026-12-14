@@ -241,6 +241,7 @@ class StructuredTrackingWorkflowBase(Workflow):
             opTwoLevelThreshold = self.thresholdTwoLevelsApplet.topLevelOperator.getLane(laneIndex)
 
         opStructuredTracking = self.trackingApplet.topLevelOperator.getLane(laneIndex)
+        opStructuredTracking.progressSignal.subscribe(self.trackingApplet.progressSignal)
         opDataTrackingExport = self.dataExportTrackingApplet.topLevelOperator.getLane(laneIndex)
 
         ## Connect operators ##

@@ -23,6 +23,7 @@ from .opRelabeledMergerFeatureExtraction import OpRelabeledMergerFeatureExtracti
 
 from functools import partial
 from lazyflow.request import Request, RequestPool
+from lazyflow.utility.orderedSignal import OrderedSignal
 
 from hytra.core.jsongraph import (
     getMappingsBetweenUUIDsAndTraxels,
@@ -51,6 +52,7 @@ except ImportError:
     try:
         import multiHypoTracking_with_gurobi as mht
     except ImportError:
+        mht = None
         logger.warning("Could not find any ILP solver")
 
 
@@ -130,6 +132,7 @@ class OpConservationTracking(Operator):
         # progress bar
         self.progressWindow = None
         self.progressVisitor = DefaultProgressVisitor()
+        self.progressSignal = OrderedSignal()
 
     def setupOutputs(self):
         self.Output.meta.assignFrom(self.LabelImage.meta)
@@ -379,7 +382,7 @@ class OpConservationTracking(Operator):
                 if coordinatesForIds:
                     mergerResolver.fitAndRefineNodesForTimestep(coordinatesForIds, maxObjectId, timestep)
 
-            self.parent.parent.trackingApplet.progressSignal(100)
+            self.progressSignal(100)
 
             # Compute object features, re-run flow solver, update model and result, and get merger dictionary
             resolvedMergersDict = mergerResolver.run()
@@ -960,7 +963,7 @@ class OpConservationTracking(Operator):
 
             total_count += count
 
-        self.parent.parent.trackingApplet.progressSignal(100)
+        self.progressSignal(100)
         self.FilteredLabels.setValue(filtered_labels, check_changed=True)
 
         return traxelstore

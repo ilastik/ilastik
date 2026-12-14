@@ -241,6 +241,7 @@ class ConservationTrackingWorkflowBase(Workflow):
 
         opCellClassification = self.cellClassificationApplet.topLevelOperator.getLane(laneIndex)
         opTracking = self.trackingApplet.topLevelOperator.getLane(laneIndex)
+        opTracking.progressSignal.subscribe(self.trackingApplet.progressSignal)
         opDataExport = self.dataExportApplet.topLevelOperator.getLane(laneIndex)
 
         op5Raw = OpReorderAxes(parent=self)

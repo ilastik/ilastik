@@ -177,8 +177,8 @@ class OpTrackingFeatureExtraction(Operator):
     RegionFeaturesCacheInputDivision = InputSlot(optional=True)
     RegionFeaturesCleanBlocksDivision = OutputSlot()
 
-    def __init__(self, parent):
-        super(OpTrackingFeatureExtraction, self).__init__(parent)
+    def __init__(self, parent=None, graph=None):
+        super(OpTrackingFeatureExtraction, self).__init__(parent=parent, graph=graph)
         self._default_features = None
         # internal operators
         self._objectExtraction = OpObjectExtraction(parent=self)
