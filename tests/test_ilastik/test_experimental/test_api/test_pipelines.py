@@ -12,6 +12,7 @@ from ilastik.experimental.api import (
     AutocontextPipeline,
     NeuralNetworkClassificationPipeline,
     PixelClassificationPipeline,
+    TrainableDomainAdaptationPipeline,
     from_project_file,
 )
 from ilastik.experimental.api._pipelines import (
@@ -99,6 +100,55 @@ def _load_as_xarray(dataset: Dataset):
         loader = np.load
     data = loader(dataset.path)
     return xarray.DataArray(data, dims=tuple(dataset.axes))
+
+
+def test_tda_neural_network_uses_selected_pixel_probabilities(
+    tda_project_path, test_data_lookup, tiktorch_executable_path, monkeypatch
+):
+    pytest.importorskip("tiktorch")
+    pytest.importorskip("bioimageio.spec")
+    from ilastik.config import runtime_cfg
+    from ilastik.experimental.api import _pipelines
+
+    command = [tiktorch_executable_path] if isinstance(tiktorch_executable_path, str) else tiktorch_executable_path
+    monkeypatch.setattr(runtime_cfg, "tiktorch_executable", command)
+    monkeypatch.setattr(runtime_cfg, "preferred_cuda_device_id", None)
+
+    raw = _load_as_xarray(test_data_lookup.find_dataset(TestData.DATA_1_CHANNEL_3D))
+    raw = raw.isel(z=slice(0, 20)).transpose("c", "x", "y", "z")
+    pixel_project = test_data_lookup.find_project(TestProjects.PIXEL_CLASS_3D)
+    pixel_pipeline = PixelClassificationPipeline.from_ilp_file(pixel_project)
+    pipeline = TrainableDomainAdaptationPipeline.from_ilp_file(tda_project_path)
+
+    def forbid_construction(*args, **kwargs):
+        pytest.fail("Inference rebuilt a pipeline operator")
+
+    for name in ("Graph", "OpClassifierPredict", "OpFeatureSelection", "OpMultiChannelSelector"):
+        monkeypatch.setattr(_pipelines, name, forbid_construction)
+    for image in (raw, raw.isel(x=slice(1, None)).transpose("z", "c", "y", "x")):
+        dims = tuple(axis for axis in image.dims if axis != "c") + ("c",)
+        pmaps = pixel_pipeline.get_probabilities(image).transpose(*dims)
+        assert not np.allclose(pmaps[..., :1], pmaps[..., 1:2])
+        probabilities = pipeline.get_nn_probabilities(image)
+        assert probabilities.dims == dims
+        assert probabilities.dtype == np.float32
+        # The test network applies 1 - input / 256 to each slice of the selected channel.
+        np.testing.assert_allclose(probabilities, 1 - pmaps[..., 1:2] / 256)
+
+
+@pytest.mark.parametrize("channels", [[], [-1], [99]])
+def test_tda_requires_valid_selected_channels(tda_project_path, channels):
+    pytest.importorskip("tiktorch")
+    pytest.importorskip("bioimageio.spec")
+    with h5py.File(tda_project_path, "r+") as f:
+        group = f["TrainableDomainAdaptation"]
+        del group["SelectedChannels"]
+        group.create_dataset("SelectedChannels", data=channels, dtype="int64")
+
+    pipeline = TrainableDomainAdaptationPipeline.from_ilp_file(tda_project_path)
+    raw = xarray.DataArray(np.zeros((2, 2, 2), dtype=np.uint8), dims=("z", "y", "x"))
+    with pytest.raises(ValueError, match="selection of pixel classifier channels"):
+        pipeline.get_nn_probabilities(raw)
 
 
 @pytest.mark.parametrize(

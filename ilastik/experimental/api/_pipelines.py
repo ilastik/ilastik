@@ -44,7 +44,7 @@ from ilastik.utility.slottools import DtypeConvertFunction
 from lazyflow.graph import Graph
 from lazyflow.operators import OpReorderAxes
 from lazyflow.operators.classifierOperators import OpClassifierPredict
-from lazyflow.operators.generic import OpMultiArrayStacker, OpPixelOperator
+from lazyflow.operators.generic import OpMultiArrayStacker, OpMultiChannelSelector, OpPixelOperator
 
 
 class Pipeline(ABC):
@@ -274,6 +274,50 @@ class NeuralNetworkClassificationPipeline(_NeuralNetworkPipeline):
         raw = self._as_channels_last_image(raw_data)
         with self._prediction_lock:
             self._nn_predict.RawImage.setValue(raw, check_changed=False)
+            return self._get_nn_probabilities()
+
+
+class TrainableDomainAdaptationPipeline(_PixelClassificationPipeline, _NeuralNetworkPipeline):
+    """Run the forest and enhancer saved by a Trainable Domain Adaptation (Local) project.
+
+    Each call starts a local TikTorch server for the enhancer, using the same
+    runtime configuration as :class:`NeuralNetworkClassificationPipeline`.
+
+    ```Python
+    import imageio.v3 as iio
+    import xarray
+    from ilastik.experimental.api import TrainableDomainAdaptationPipeline
+
+    image = xarray.DataArray(iio.imread("volume.tif"), dims=("z", "y", "x"))
+    pipeline = TrainableDomainAdaptationPipeline.from_ilp_file("project.ilp")
+    probabilities = pipeline.get_nn_probabilities(image)
+    ```
+    """
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "TrainableDomainAdaptationPipeline":
+        """Load a trained local domain adaptation project with an embedded model."""
+        return cls(parser.TrainableDomainAdaptationProject.from_ilp_file(path))
+
+    def __init__(self, project: parser.TrainableDomainAdaptationProject):
+        super().__init__()
+        self._setup_pixel_classifier(project)
+        self._setup_nn(project.classifier.model_package)
+        self._channels = tuple(project.classifier.selected_channels)
+        self._label_count = project.classifier.label_count
+        select = OpMultiChannelSelector(graph=self._graph)
+        select.SelectedChannels.setValue(self._channels)
+        select.Input.connect(self._pixel_probabilities)
+        self._nn_predict.RawImage.connect(select.Output)
+
+    def get_nn_probabilities(self, raw_data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
+        """Return enhanced probabilities in the input's axis order with class channels last."""
+        raw = self._as_channels_last_image(raw_data)
+        if not self._channels or any(not 0 <= channel < self._label_count for channel in self._channels):
+            raise ValueError(f"Expected a non-empty selection of pixel classifier channels, got {self._channels}")
+
+        with self._prediction_lock:
+            self._set_pixel_input(raw)
             return self._get_nn_probabilities()
 
 

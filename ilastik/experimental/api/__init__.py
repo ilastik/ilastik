@@ -21,6 +21,7 @@
 from ._pipelines import AutocontextPipeline as AutocontextPipeline
 from ._pipelines import NeuralNetworkClassificationPipeline as NeuralNetworkClassificationPipeline
 from ._pipelines import PixelClassificationPipeline as PixelClassificationPipeline
+from ._pipelines import TrainableDomainAdaptationPipeline as TrainableDomainAdaptationPipeline
 from ._pipelines import from_project_file as from_project_file
 from ._pipelines import ObjectClassificationFromSegmentationPipeline as ObjectClassificationFromSegmentationPipeline
 from ._pipelines import ObjectClassificationFromLabelImagePipeline as ObjectClassificationFromLabelImagePipeline
