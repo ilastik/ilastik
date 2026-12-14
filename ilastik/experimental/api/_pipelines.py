@@ -41,8 +41,9 @@ from ilastik.applets.pixelClassification.opPixelClassification import OpPredicti
 from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
 from ilastik.experimental import parser
 from ilastik.experimental.parser._projects import _ObjectClassificationProjectBase
+from ilastik.experimental.parser.types.applets import InputData, ThresholdTwoLevels
 from ilastik.utility.slottools import DtypeConvertFunction
-from lazyflow.graph import Graph
+from lazyflow.graph import Graph, InputSlot
 from lazyflow.operators import OpReorderAxes
 from lazyflow.operators.classifierOperators import OpClassifierPredict
 from lazyflow.operators.generic import OpMultiArrayStacker, OpMultiChannelSelector, OpPixelOperator
@@ -464,13 +465,104 @@ class AutocontextPipeline(Pipeline):
             return self._get_probabilities(raw_data, stage=2)
 
 
-class _ObjectClassificationPipeline(Pipeline):
+class _ObjectsPipeline(Pipeline):
+    def _setup_inputs(self, input_data: InputData, raw_slot: InputSlot, segmentation_slot: InputSlot) -> None:
+        self._input_data = input_data
+        self._raw_channels = self._saved_channels(input_data.role_names[0])
+        self._raw_slot = raw_slot
+        self._segmentation_slot = segmentation_slot
+        self._output_axes = ensure_channel_axis(input_data.axis_order)
+
+    def _saved_channels(self, role: str) -> int | None:
+        info = self._input_data._last_lane.get(role)
+        if info is None:
+            raise ValueError(f"The training project is missing its {role} input")
+        if info.shape is None:
+            # Older projects saved axis tags without the corresponding extents.
+            return None if any(axis.key == "c" for axis in info.axistags) else 1
+        return info.tagged_shape.get("c", 1)
+
+    def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
+        image = as_vigra_array(second_input).withAxes(*"txyzc")
+        if image.channels != 1:
+            raise ValueError(f"Expected a single-channel segmentation image, got {image.channels} channels")
+        if image.dtype == numpy.bool_:
+            image = image.astype(numpy.uint8)
+        self._segmentation_slot.setValue(image, check_changed=False)
+
+    def _set_inputs(
+        self,
+        raw_data: Union[vigra.VigraArray, xarray.DataArray],
+        second_input: Union[vigra.VigraArray, xarray.DataArray],
+    ) -> None:
+        raw = as_vigra_array(raw_data)
+        training_data = self._input_data
+        if self._raw_channels is not None and raw.channels != self._raw_channels:
+            raise ValueError(f"Expected {self._raw_channels} raw channels, got {raw.channels}")
+        if {axis.key for axis in raw.axistags if axis.isSpatial()} != set(training_data.spatial_axes):
+            raise ValueError(f"Expected raw spatial axes {training_data.spatial_axes}, got {raw.axistags.keys()}")
+
+        raw = raw.withAxes(*"txyzc")
+        if "t" not in self._output_axes and raw.shape[0] != 1:
+            raise ValueError("This project has no time axis for multi-frame predictions")
+
+        # Extraction checks the pair of shapes as soon as both inputs are ready.
+        self._raw_slot.disconnect()
+        self._set_segmentation_input(second_input)
+        image_shape = self._segmentation_slot.meta.shape
+        if raw.shape[:-1] != image_shape[:-1]:
+            raise ValueError(f"Time and spatial sizes must match, got {raw.shape[:-1]} and {image_shape[:-1]}")
+        self._raw_slot.setValue(raw)
+
+
+class _ThresholdingPipeline(_ObjectsPipeline):
+    def _setup_threshold(self, settings: ThresholdTwoLevels) -> None:
+        self._prediction_channels = self._saved_channels("Prediction Maps")
+        self._min_prediction_channels = max(settings.channel, settings.core_channel) + 1
+        if min(settings.channel, settings.core_channel) < 0 or (
+            self._prediction_channels is not None and self._prediction_channels < self._min_prediction_channels
+        ):
+            raise ValueError("A thresholding channel saved in the project is outside the input channel range")
+
+        self._threshold = OpThresholdTwoLevels(graph=self._graph)
+        self._threshold.MinSize.setValue(settings.min_size)
+        self._threshold.MaxSize.setValue(settings.max_size)
+        self._threshold.LowThreshold.setValue(settings.low_threshold)
+        self._threshold.HighThreshold.setValue(settings.high_threshold)
+        self._threshold.SmootherSigma.setValue(settings.sigmas.model_dump())
+        self._threshold.Channel.setValue(settings.channel)
+        self._threshold.CoreChannel.setValue(settings.core_channel)
+        self._threshold.CurOperator.setValue(settings.threshold_operator)
+        self._segmentation_slot.connect(self._threshold.Output)
+
+    def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
+        image = as_vigra_array(second_input).withAxes(*"txyzc")
+        drange = second_input.attrs.get("drange") if isinstance(second_input, xarray.DataArray) else None
+        if self._prediction_channels is not None and image.channels != self._prediction_channels:
+            raise ValueError(f"Expected {self._prediction_channels} probability-map channels, got {image.channels}")
+        if image.channels < self._min_prediction_channels:
+            raise ValueError(
+                f"The saved threshold requires at least {self._min_prediction_channels} probability-map channels"
+            )
+
+        if drange is None and image.dtype == numpy.uint8:
+            drange = (0, 255)
+        if drange is not None:
+            limits = numpy.asarray(drange, dtype=float)
+            if limits.shape != (2,) or not numpy.isfinite(limits).all() or limits[0] >= limits[1]:
+                raise ValueError("drange must contain two finite, increasing values")
+            drange = tuple(limits)
+        self._threshold.InputImage.setValue(image, check_changed=False, extra_meta={"drange": drange})
+
+
+class _ObjectClassificationPipeline(_ObjectsPipeline):
     _extraction_type: type[OpObjectExtractionBase] = OpObjectExtraction
 
     def __init__(self, project: _ObjectClassificationProjectBase):
         super().__init__()
         self._project = project
         self._extraction = self._extraction_type(graph=self._graph)
+        self._setup_inputs(project.input_data, self._extraction.RawImage, self._extraction.SegmentationImage)
         self._extraction.Features.setValue(project.object_extraction.model_dump(exclude_none=True)["feature_plugins"])
 
         predict = OpObjectPredict(graph=self._graph)
@@ -484,46 +576,20 @@ class _ObjectClassificationPipeline(Pipeline):
         self._relabel.Features.connect(self._extraction.RegionFeatures)
         self._relabel.ObjectMap.connect(predict.Predictions)
 
-    def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
-        image = as_vigra_array(second_input).withAxes(*"txyzc")
-        if image.channels != 1:
-            raise ValueError(f"Expected a single-channel segmentation image, got {image.channels} channels")
-        if image.dtype == numpy.bool_:
-            image = image.astype(numpy.uint8)
-        self._extraction.SegmentationImage.setValue(image, check_changed=False)
-
     def _get_object_predictions(
         self,
         raw_data: Union[vigra.VigraArray, xarray.DataArray],
         second_input: Union[vigra.VigraArray, xarray.DataArray],
     ) -> xarray.DataArray:
-        raw = as_vigra_array(raw_data)
-        training_data = self._project.input_data
-        if raw.channels != training_data.num_channels:
-            raise ValueError(f"Expected {training_data.num_channels} raw channels, got {raw.channels}")
-        if {axis.key for axis in raw.axistags if axis.isSpatial()} != set(training_data.spatial_axes):
-            raise ValueError(f"Expected raw spatial axes {training_data.spatial_axes}, got {raw.axistags.keys()}")
-
-        axis_order = ensure_channel_axis(training_data.axis_order)
-        raw = raw.withAxes(*"txyzc")
-        if "t" not in axis_order and raw.shape[0] != 1:
-            raise ValueError("This project has no time axis for multi-frame predictions")
-
         with self._prediction_lock:
-            # Extraction checks the pair of shapes as soon as both inputs are ready.
-            self._extraction.RawImage.disconnect()
-            self._set_segmentation_input(second_input)
-            image_shape = self._extraction.SegmentationImage.meta.shape
-            if raw.shape[:-1] != image_shape[:-1]:
-                raise ValueError(f"Time and spatial sizes must match, got {raw.shape[:-1]} and {image_shape[:-1]}")
-            self._extraction.RawImage.setValue(raw)
+            self._set_inputs(raw_data, second_input)
             labels = numpy.empty(self._relabel.Output.meta.shape, dtype=numpy.uint8)
             # An empty frame completes its relabel request before later frames are painted.
-            for t in range(raw.shape[0]):
+            for t in range(labels.shape[0]):
                 labels[t : t + 1] = self._relabel.Output[t : t + 1].wait()
 
-        ordered = vigra.taggedView(labels, "txyzc").withAxes(*axis_order)
-        return xarray.DataArray(ordered, dims=tuple(axis_order))
+        ordered = vigra.taggedView(labels, "txyzc").withAxes(*self._output_axes)
+        return xarray.DataArray(ordered, dims=tuple(self._output_axes))
 
 
 class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline):
@@ -610,7 +676,7 @@ class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
         return self._get_object_predictions(raw_data, label_image)
 
 
-class ObjectClassificationFromPredictionPipeline(_ObjectClassificationPipeline):
+class ObjectClassificationFromPredictionPipeline(_ThresholdingPipeline, _ObjectClassificationPipeline):
     """
     Classify objects from pixel probability maps using a trained ilastik project.
 
@@ -635,26 +701,7 @@ class ObjectClassificationFromPredictionPipeline(_ObjectClassificationPipeline):
 
     def __init__(self, project: parser.ObjectClassificationFromProbabilitiesProject):
         super().__init__(project)
-        training_map = project.input_data._last_lane.get("Prediction Maps")
-        if training_map is None:
-            raise ValueError("The training project is missing its Prediction Maps input")
-        self._prediction_channels = training_map.tagged_shape.get("c", 1)
-        settings = project.threshdolding
-        if not (
-            0 <= settings.channel < self._prediction_channels and 0 <= settings.core_channel < self._prediction_channels
-        ):
-            raise ValueError("A thresholding channel saved in the project is outside the input channel range")
-
-        self._threshold = OpThresholdTwoLevels(graph=self._graph)
-        self._threshold.MinSize.setValue(settings.min_size)
-        self._threshold.MaxSize.setValue(settings.max_size)
-        self._threshold.LowThreshold.setValue(settings.low_threshold)
-        self._threshold.HighThreshold.setValue(settings.high_threshold)
-        self._threshold.SmootherSigma.setValue(settings.sigmas.model_dump())
-        self._threshold.Channel.setValue(settings.channel)
-        self._threshold.CoreChannel.setValue(settings.core_channel)
-        self._threshold.CurOperator.setValue(settings.threshold_operator)
-        self._extraction.SegmentationImage.connect(self._threshold.Output)
+        self._setup_threshold(project.threshdolding)
 
     @classmethod
     def from_ilp_file(cls, path: str) -> "ObjectClassificationFromPredictionPipeline":
@@ -682,21 +729,6 @@ class ObjectClassificationFromPredictionPipeline(_ObjectClassificationPipeline):
         A DataArray's drange attribute can supply the input's intensity range.
         """
         return self._get_object_predictions(raw_data, prediction_maps)
-
-    def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
-        image = as_vigra_array(second_input).withAxes(*"txyzc")
-        drange = second_input.attrs.get("drange") if isinstance(second_input, xarray.DataArray) else None
-        if image.channels != self._prediction_channels:
-            raise ValueError(f"Expected {self._prediction_channels} probability-map channels, got {image.channels}")
-
-        if drange is None and image.dtype == numpy.uint8:
-            drange = (0, 255)
-        if drange is not None:
-            limits = numpy.asarray(drange, dtype=float)
-            if limits.shape != (2,) or not numpy.isfinite(limits).all() or limits[0] >= limits[1]:
-                raise ValueError("drange must contain two finite, increasing values")
-            drange = tuple(limits)
-        self._threshold.InputImage.setValue(image, check_changed=False, extra_meta={"drange": drange})
 
 
 def ensure_channel_axis(axis_order):
