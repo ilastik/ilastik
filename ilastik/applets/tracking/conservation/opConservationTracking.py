@@ -61,36 +61,6 @@ except ImportError:
 RANDOM_SEED_MERGER = 42
 
 
-def _set_object_count_prior(
-    traxelstore: ProbabilityGenerator, max_objects: int, size_dependent: bool, average_size: float
-) -> None:
-    """Reproduce pgmlink's size-dependent and hard priors when no count classifier is used.
-
-    Both distributions are defined in ConsTracking in ilastik/pgmlink's src/tracking.cpp.
-    """
-    traxels = [traxel for frame in traxelstore.TraxelsPerFrame.values() for traxel in frame.values()]
-    counts = np.arange(max_objects + 1)
-    if size_dependent:
-        # A zero average size in the project requests the median of the objects
-        # that passed the tracking filters in the input movie.
-        if average_size <= 0:
-            average_size = np.median([traxel.get_feature_value("count", 0) for traxel in traxels])
-        means = counts * average_size
-        variance = max(average_size**2 / 4, 0.0001)
-        for traxel in traxels:
-            volume = traxel.get_feature_value("count", 0)
-            probabilities = softmax(-np.square(volume - means) / variance)
-            traxel.Features["detProb"] = np.clip(probabilities, 0.01, 0.99)
-    else:
-        # The hard prior assigns 0.7 to one object, then 0.21 to two,
-        # 0.063 to three, etc. The remaining mass is the probability of zero.
-        probabilities = np.empty(max_objects + 1)
-        probabilities[1:] = 0.7 * 0.3 ** counts[:-1]
-        probabilities[0] = 0.3**max_objects
-        for traxel in traxels:
-            traxel.Features["detProb"] = probabilities.copy()
-
-
 class _HypothesesGraphWithEmptyFrames(IlastikHypothesesGraph):
     def _buildFrameKdTree(self, traxelDict):
         if not traxelDict:
@@ -123,8 +93,8 @@ class OpConservationTracking(Operator):
     ExportSettings = InputSlot(value={})
 
     DivisionProbabilities = InputSlot(optional=True, stype=Opaque, rtype=List)
-    DetectionProbabilities = InputSlot(optional=True, stype=Opaque, rtype=List)
-    NumLabels = InputSlot(optional=True)
+    DetectionProbabilities = InputSlot(stype=Opaque, rtype=List)
+    NumLabels = InputSlot()
 
     # compressed cache for merger output
     MergerCleanBlocks = OutputSlot()
@@ -326,10 +296,6 @@ class OpConservationTracking(Operator):
         if not traxelstore.TraxelsPerFrame:
             # HyTra needs a first and last detection to build its search trees.
             return HypothesesGraph()
-        if not withClassifierPrior:
-            _set_object_count_prior(
-                traxelstore, maxObj, parameters.get("sizeDependent", False), parameters.get("avgSize", [0])[0]
-            )
 
         def constructFov(shape, t0, t1, scale=[1, 1, 1]):
             [xshape, yshape, zshape] = shape
