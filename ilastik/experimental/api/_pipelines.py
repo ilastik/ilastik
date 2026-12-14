@@ -41,9 +41,14 @@ from ilastik.applets.pixelClassification.opPixelClassification import OpPredicti
 from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
 from ilastik.experimental import parser
 from ilastik.experimental.parser._projects import _ObjectClassificationProjectBase
-from ilastik.experimental.parser.types.applets import InputData, ThresholdTwoLevels
+from ilastik.experimental.parser.types.applets import (
+    InputData,
+    ObjectClassificationClassifier,
+    ThresholdTwoLevels,
+    TrackingClassifier,
+)
 from ilastik.utility.slottools import DtypeConvertFunction
-from lazyflow.graph import Graph, InputSlot
+from lazyflow.graph import Graph, InputSlot, OutputSlot
 from lazyflow.operators import OpReorderAxes
 from lazyflow.operators.classifierOperators import OpClassifierPredict
 from lazyflow.operators.generic import OpMultiArrayStacker, OpMultiChannelSelector, OpPixelOperator
@@ -466,6 +471,16 @@ class AutocontextPipeline(Pipeline):
 
 
 class _ObjectsPipeline(Pipeline):
+    def _setup_object_predictor(
+        self, classifier: ObjectClassificationClassifier | TrackingClassifier, features: OutputSlot
+    ) -> OpObjectPredict:
+        predict = OpObjectPredict(graph=self._graph)
+        predict.Features.connect(features)
+        predict.SelectedFeatures.setValue(classifier.selected_features)
+        predict.Classifier.setValue(classifier.classifier)
+        predict.LabelsCount.setValue(classifier.label_count)
+        return predict
+
     def _setup_inputs(self, input_data: InputData, raw_slot: InputSlot, segmentation_slot: InputSlot) -> None:
         self._input_data = input_data
         self._raw_channels = self._saved_channels(input_data.role_names[0])
@@ -565,11 +580,7 @@ class _ObjectClassificationPipeline(_ObjectsPipeline):
         self._setup_inputs(project.input_data, self._extraction.RawImage, self._extraction.SegmentationImage)
         self._extraction.Features.setValue(project.object_extraction.model_dump(exclude_none=True)["feature_plugins"])
 
-        predict = OpObjectPredict(graph=self._graph)
-        predict.Features.connect(self._extraction.RegionFeatures)
-        predict.SelectedFeatures.setValue(project.classifier.selected_features)
-        predict.Classifier.setValue(project.classifier.classifier)
-        predict.LabelsCount.setValue(project.classifier.label_count)
+        predict = self._setup_object_predictor(project.classifier, self._extraction.RegionFeatures)
 
         self._relabel = OpRelabelSegmentation(graph=self._graph)
         self._relabel.Image.connect(self._extraction.LabelImage)

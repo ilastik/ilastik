@@ -1,0 +1,189 @@
+from shutil import copyfile
+from unittest.mock import Mock
+
+import h5py
+import numpy as np
+import pytest
+import vigra
+import xarray as xr
+
+from ilastik.experimental import api
+
+pytest.importorskip("hytra")
+pytest.importorskip("dpct")
+
+
+def read_image(path, key="exported_data"):
+    with h5py.File(path) as f:
+        dataset = f[key]
+        axes = vigra.AxisTags.fromJSON(dataset.attrs["axistags"]).keys()
+        return xr.DataArray(dataset[()], dims=axes)
+
+
+def project_for_reference_export(source, tmp_path):
+    """Reproduce the historical flow solver settings used for the reference landmarks."""
+    project = tmp_path / source.name
+    copyfile(source, project)
+    with h5py.File(project, "r+") as f:
+        tracking = f["StructuredTracking"]
+        params = tracking["Parameters"]
+        del params["solver"]
+        params["solver"] = "Flow-based"
+        params["max_nearest_neighbors"][()] = 3
+        tracking["DetectionWeight/0000"][()] = 10.0
+    return project
+
+
+def test_tracking_from_binary_image(data_path, tmp_path):
+    root = data_path / "inputdata/cell_tracking_challenge_15/Fluo-N2DH-SIM"
+    project = project_for_reference_export(root / "01/learning-with-segmentation-gt-2017-01-17.ilp", tmp_path)
+    raw = read_image(root / "01/learningRaw-2017-01-17.h5")
+    mask = read_image(root / "01_GT/SEG/learningSeg-2017-01-17.h5") != 0
+    pipeline = api.StructuredTrackingFromBinaryPipeline.from_ilp_file(project)
+
+    result = pipeline.get_tracking_result(raw.transpose("c", "y", "x", "t"), mask.isel(c=0))
+    assert result.dims == raw.dims
+    assert result.dtype == np.uint32
+    np.testing.assert_array_equal(result != 0, mask)
+    # In the workflow export these two daughters belong to the same parent.
+    parent = result[0, 234, 235, 0].item()
+    assert parent > 1
+    assert result[-1, 199, 206, 0].item() == result[-1, 233, 243, 0].item() == parent
+    assert result[-1, 287, 266, 0].item() != parent
+
+
+@pytest.fixture
+def prediction_inputs(data_path):
+    root = data_path / "inputdata"
+    project = root / "mitocheckStructuredLearningTrackingHytraWithMergers.ilp"
+    raw = read_image(root / "mitocheck_2d+t/mitocheck_small_2D+t_mergers.h5", "crop_data")
+    maps = read_image(root / "mitocheck_2d+t/mitocheck_small_2D+t_mergers_export.h5")
+    return project, raw, maps
+
+
+@pytest.fixture
+def prediction_movie(prediction_inputs, tmp_path):
+    source, raw, maps = prediction_inputs
+    project = project_for_reference_export(source, tmp_path)
+    with h5py.File(project) as f:
+        frames = f["TrackingFeatureExtraction/LabelImage_v2/labelimage000"].values()
+        foreground = np.stack([frame[0, :, :, 0, :] != 0 for frame in frames])
+    pipeline = api.StructuredTrackingFromPredictionPipeline.from_ilp_file(project)
+    return pipeline, raw, maps, foreground
+
+
+def test_tracking_from_prediction_maps(prediction_movie, monkeypatch):
+    from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict
+    from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
+    from ilastik.applets.tracking.conservation.opConservationTracking import OpConservationTracking
+    from ilastik.applets.trackingFeatureExtraction.opTrackingFeatureExtraction import OpTrackingFeatureExtraction
+
+    pipeline, raw, maps, foreground = prediction_movie
+
+    def reject_reconstruction(operator, *args, **kwargs):
+        pytest.fail(f"{type(operator).__name__} was constructed during inference")
+
+    for operator in (OpTrackingFeatureExtraction, OpObjectPredict, OpThresholdTwoLevels, OpConservationTracking):
+        monkeypatch.setattr(operator, "__init__", reject_reconstruction)
+
+    result = pipeline.get_tracking_result(raw, vigra.taggedView(maps.values, maps.dims))
+    assert result.dims == raw.dims
+    assert result.dtype == np.uint32
+    np.testing.assert_array_equal(result != 0, foreground)
+    # The workflow export keeps these cells distinct when their masks merge.
+    first, second = result[0, 26, 13, 0].item(), result[0, 42, 43, 0].item()
+    assert first > 1 and second > 1 and first != second
+    assert result[-1, 26, 0, 0].item() == first
+    assert result[-1, 32, 21, 0].item() == second
+
+    with pytest.raises(ValueError, match="sizes must match"):
+        pipeline.get_tracking_result(raw, maps.isel(x=slice(1, None)))
+    # Reflect the objects and shorten the movie so the previous solution cannot be reused.
+    raw = raw.isel(t=slice(0, 3), x=slice(None, None, -1))
+    maps = maps.isel(t=slice(0, 3), x=slice(None, None, -1))
+    scaled = (maps * 100).assign_attrs(drange=(0, 100))
+    result = pipeline.get_tracking_result(raw, scaled.transpose("c", "t", "x", "y"))
+    np.testing.assert_array_equal(result != 0, foreground[:3, ::-1])
+
+
+def test_empty_frames_and_pipeline_reuse(prediction_movie):
+    pipeline, raw, maps, foreground = prediction_movie
+    with pytest.raises(ValueError, match="at least two frames"):
+        pipeline.get_tracking_result(raw[:1], maps[:1])
+
+    # Separate two sets of detections with an interior gap and leave the first
+    # frame empty as well. A lineage must end before the gap.
+    gapped = maps.copy()
+    gapped[[0, 3]] = 0
+    result = pipeline.get_tracking_result(raw, gapped)
+    expected_foreground = foreground.copy()
+    expected_foreground[[0, 3]] = False
+    np.testing.assert_array_equal(result != 0, expected_foreground)
+    before = np.unique(result[2])
+    after = np.unique(result[4])
+    assert set(before[before > 1]).isdisjoint(after[after > 1])
+
+    assert not pipeline.get_tracking_result(raw, xr.zeros_like(maps)).any()
+    isolated = xr.zeros_like(maps)
+    isolated[2] = maps[2]
+    result = pipeline.get_tracking_result(raw, isolated)
+    np.testing.assert_array_equal(result[2] != 0, foreground[2])
+    assert not result[[0, 1, 3, 4, 5]].any()
+    restored = pipeline.get_tracking_result(raw, maps)
+    np.testing.assert_array_equal(restored != 0, foreground)
+
+
+def test_saved_ilp_solver_receives_zero_detection_weight(prediction_inputs, monkeypatch):
+    from ilastik.applets.tracking.conservation import opConservationTracking
+
+    project, raw, maps = prediction_inputs
+    pipeline = api.StructuredTrackingFromPredictionPipeline.from_ilp_file(project)
+    # This project selects ILP. Capture the model at the solver boundary even
+    # on installations without a licensed solver.
+    solver = Mock()
+    solver.track.side_effect = InterruptedError("reached ILP solver")
+    monkeypatch.setattr(opConservationTracking, "mht", solver)
+    with pytest.raises(InterruptedError, match="reached ILP solver"):
+        pipeline.get_tracking_result(raw, maps)
+    model, weights = solver.track.call_args.args
+    assert model["linkingHypotheses"]
+    assert weights["weights"][1] == 0.0
+    assert pipeline._tracking.Parameters.value["max_nearest_neighbors"] == 2
+
+
+@pytest.mark.parametrize("size_dependent, average_size", [(False, 0), (True, 0), (True, 200)])
+def test_tracking_without_count_classifier(prediction_inputs, tmp_path, monkeypatch, size_dependent, average_size):
+    from hytra.core.splittracking import SplitTracking
+
+    source, raw, maps = prediction_inputs
+    project = project_for_reference_export(source, tmp_path)
+    with h5py.File(project, "r+") as f:
+        del f["CountClassification/ClassifierForests"]
+        params = f["StructuredTracking/Parameters"]
+        params["withClassifierPrior"][()] = False
+        params["sizeDependent"][()] = size_dependent
+        params["avgSize"][0] = average_size
+        params["numFramesPerSplit"][()] = 4
+        params["max_nearest_neighbors"][()] = 1
+
+    split_solver = Mock(wraps=SplitTracking.trackFlowBasedWithSplits)
+    monkeypatch.setattr(SplitTracking, "trackFlowBasedWithSplits", split_solver)
+    pipeline = api.StructuredTrackingFromPredictionPipeline.from_ilp_file(project)
+    result = pipeline.get_tracking_result(raw, maps)
+    assert result.dims == raw.dims
+    assert (result > 1).any()
+    split_solver.assert_called_once()
+    assert split_solver.call_args.kwargs["numFramesPerSplit"] == 4
+    graph = pipeline._tracking.HypothesesGraph.value
+    assert graph.numNearestNeighbors == 1
+    frames = graph.probabilityGenerator.TraxelsPerFrame
+    objects = [obj for frame in frames.values() for obj in frame.values()]
+    sample = objects[0]
+    if size_dependent:
+        mean = average_size or np.median([obj.get_feature_value("count", 0) for obj in objects])
+        relative_size = sample.get_feature_value("count", 0) / mean
+        likelihoods = np.exp(-4 * (relative_size - np.arange(4)) ** 2)
+        expected = np.clip(likelihoods / likelihoods.sum(), 0.01, 0.99)
+    else:
+        expected = [0.027, 0.7, 0.21, 0.063]
+    np.testing.assert_allclose(sample.Features["detProb"], expected)
