@@ -27,13 +27,22 @@ import xarray
 from ilastik.applets.trackingFeatureExtraction.opTrackingFeatureExtraction import OpTrackingFeatureExtraction
 from ilastik.experimental import parser
 from ilastik.experimental.api._pipelines import _ObjectsPipeline, _ThresholdingPipeline, as_vigra_array
-from ilastik.experimental.parser._projects import _ConservationTrackingProjectBase, _StructuredTrackingProjectBase
+from ilastik.experimental.parser._projects import (
+    _AnimalConservationTrackingProjectBase,
+    _ConservationTrackingProjectBase,
+    _StructuredTrackingProjectBase,
+)
 from ilastik.experimental.parser.types.applets import TrackingParameters
 from ilastik.utility.progress import DefaultProgressVisitor
 
 
 class _TrackingPipeline(_ObjectsPipeline):
-    def __init__(self, project: _ConservationTrackingProjectBase | _StructuredTrackingProjectBase):
+    def __init__(
+        self,
+        project: (
+            _AnimalConservationTrackingProjectBase | _ConservationTrackingProjectBase | _StructuredTrackingProjectBase
+        ),
+    ):
         super().__init__()
         # HyTra and the flow solver are optional for users of the other APIs.
         from ilastik.applets.tracking.conservation.opConservationTracking import OpConservationTracking
@@ -43,17 +52,13 @@ class _TrackingPipeline(_ObjectsPipeline):
             raise NotImplementedError("The tracking solver requires the object count classifier prior")
         if project.count_classifier.classifier is None:
             raise ValueError("The object count prior requires a trained object count classifier")
-        if parameters.with_divisions and project.division_classifier.classifier is None:
-            raise ValueError("Tracking with divisions requires a trained division classifier")
 
         features = OpTrackingFeatureExtraction(graph=self._graph)
         self._setup_inputs(project.input_data, features.RawImage, features.BinaryImage)
         names = project.tracking_feature_extraction.model_dump(exclude_none=True)
         features.setDefaultFeatures(names["vigra_features"])
         features.FeatureNamesVigra.setValue(names["vigra_features"])
-        features.FeatureNamesDivision.setValue(names["division_features"])
 
-        # Both workflows solve the same tracking problem once their weights are set.
         self._tracking = OpConservationTracking(graph=self._graph)
         self._tracking.RawImage.connect(features.RawImage)
         self._tracking.LabelImage.connect(features.LabelImage)
@@ -63,11 +68,15 @@ class _TrackingPipeline(_ObjectsPipeline):
         count = self._setup_object_predictor(project.count_classifier, features.RegionFeaturesVigra)
         self._tracking.DetectionProbabilities.connect(count.Probabilities)
         if parameters.with_divisions:
+            if project.division_classifier is None or project.division_classifier.classifier is None:
+                raise ValueError("Tracking with divisions requires a trained division classifier")
+            features.FeatureNamesDivision.setValue(names["division_features"])
             division = self._setup_object_predictor(project.division_classifier, features.RegionFeaturesAll)
             self._tracking.DivisionProbabilities.connect(division.Probabilities)
         self._parameters: TrackingParameters = parameters.model_copy(deep=True)
-        # track() mutates this slot as it builds the solution for each movie.
-        self._tracking.Parameters.setValue({}, check_changed=False)
+        # track() updates this slot in place. The merger resolver reads animal
+        # mode from it to decide whether to use the full hypotheses graph.
+        self._tracking.Parameters.setValue({"withAnimalTracking": parameters.with_animal_tracking}, check_changed=False)
 
     def _track_full_volume(self) -> None:
         """Solve over the supplied movie's extent with the project's tracking settings."""
@@ -137,7 +146,12 @@ class _TrackingFromBinaryPipeline(_TrackingPipeline):
 
 class _TrackingFromPredictionPipeline(_ThresholdingPipeline, _TrackingPipeline):
     def __init__(
-        self, project: parser.ConservationTrackingFromPredictionProject | parser.StructuredTrackingFromPredictionProject
+        self,
+        project: (
+            parser.AnimalConservationTrackingFromPredictionProject
+            | parser.ConservationTrackingFromPredictionProject
+            | parser.StructuredTrackingFromPredictionProject
+        ),
     ):
         super().__init__(project)
         self._setup_threshold(project.thresholding)
@@ -152,6 +166,38 @@ class _TrackingFromPredictionPipeline(_ThresholdingPipeline, _TrackingPipeline):
         The result uses the project's raw axis order with a singleton channel axis.
         """
         return self._get_tracking_result(raw_data, prediction_maps)
+
+
+class AnimalConservationTrackingFromBinaryPipeline(_TrackingFromBinaryPipeline):
+    """Track animals in a raw movie and its single-channel segmentation.
+
+    The project must have a trained object count classifier. Animal tracking
+    disables divisions and uses the full graph when resolving mergers.
+
+    >>> pipeline = AnimalConservationTrackingFromBinaryPipeline.from_ilp_file("animals.ilp")
+    >>> lineages = pipeline.get_tracking_result(raw_data=raw, binary_image=mask)
+    """
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "AnimalConservationTrackingFromBinaryPipeline":
+        """Load an animal tracking project configured to accept binary images."""
+        return cls(parser.AnimalConservationTrackingFromBinaryProject.from_ilp_file(path))
+
+
+class AnimalConservationTrackingFromPredictionPipeline(_TrackingFromPredictionPipeline):
+    """Track animals using the project's threshold settings to segment probability maps.
+
+    The project must have a trained object count classifier. Animal tracking
+    disables divisions and uses the full graph when resolving mergers.
+
+    >>> pipeline = AnimalConservationTrackingFromPredictionPipeline.from_ilp_file("animals.ilp")
+    >>> lineages = pipeline.get_tracking_result(raw_data=raw, prediction_maps=maps)
+    """
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "AnimalConservationTrackingFromPredictionPipeline":
+        """Load an animal tracking project configured to accept probability maps."""
+        return cls(parser.AnimalConservationTrackingFromPredictionProject.from_ilp_file(path))
 
 
 class ConservationTrackingFromBinaryPipeline(_TrackingFromBinaryPipeline):
