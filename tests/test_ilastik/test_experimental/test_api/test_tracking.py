@@ -151,28 +151,33 @@ def test_saved_ilp_solver_receives_zero_detection_weight(prediction_inputs, monk
     assert pipeline._tracking.Parameters.value["max_nearest_neighbors"] == 2
 
 
-@pytest.mark.parametrize("from_predictions", [False, True], ids=["binary", "prediction"])
-def test_conservation_tracking_reuses_pipeline(data_path, tmp_path, monkeypatch, from_predictions):
-    from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict
-    from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels, ThresholdMethod
-    from ilastik.applets.tracking.conservation.opConservationTracking import OpConservationTracking
-    from ilastik.applets.trackingFeatureExtraction.opTrackingFeatureExtraction import OpTrackingFeatureExtraction
+def conservation_project(data_path, tmp_path, *, animal, prediction_shape=None):
+    """Keep the trained count classifier while varying the workflow and input role."""
+    from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import ThresholdMethod
 
-    root = data_path / "inputdata"
-    project = root / "smallVideoConservationTracking.ilp"
-    raw = read_image(root / "smallVideo.h5", "data")
-    mask = read_image(root / "smallVideoSimpleSegmentation.h5") != 0
-
-    if from_predictions:
-        source, project = project, tmp_path / "prediction.ilp"
-        copyfile(source, project)
-        with h5py.File(project, "r+") as f:
-            del f["workflowName"]
+    source = data_path / "inputdata/smallVideoConservationTracking.ilp"
+    if not animal and prediction_shape is None:
+        return source
+    project = tmp_path / "tracking.ilp"
+    copyfile(source, project)
+    with h5py.File(project, "r+") as f:
+        del f["workflowName"]
+        if animal:
+            del f["DivisionDetection"]
+            del f["TrackingFeatureExtraction/FeatureNamesDivision/Cell Division Features"]
+            f["workflowName"] = (
+                "Animal Conservation Tracking Workflow from Prediction Image"
+                if prediction_shape is not None
+                else "Animal Conservation Tracking Workflow from Binary Image"
+            )
+        else:
             f["workflowName"] = "Automatic Tracking Workflow (Conservation Tracking) from prediction image"
+
+        if prediction_shape is not None:
             f["Input Data/Role Names"][1] = "Prediction Maps"
             lane = f["Input Data/infos/lane0000"]
             lane.move("Segmentation Image", "Prediction Maps")
-            lane["Prediction Maps/shape"] = (*mask.shape[:-1], 2)
+            lane["Prediction Maps/shape"] = prediction_shape
             settings = f.create_group("ThresholdTwoLevels")
             settings["CurOperator"] = ThresholdMethod.SIMPLE
             settings["Channel"] = 1
@@ -182,30 +187,75 @@ def test_conservation_tracking_reuses_pipeline(data_path, tmp_path, monkeypatch,
             settings["MaxSize"] = 1_000_000
             for axis in "xyz":
                 settings[f"SmootherSigma/{axis}"] = 0.0
+    return project
 
-        pipeline = api.ConservationTrackingFromPredictionPipeline.from_ilp_file(project)
+
+@pytest.mark.parametrize("animal", [False, True], ids=["conservation", "animal"])
+@pytest.mark.parametrize("from_predictions", [False, True], ids=["binary", "prediction"])
+def test_conservation_tracking_reuses_pipeline(data_path, tmp_path, monkeypatch, from_predictions, animal):
+    from ilastik.applets.objectClassification.opObjectClassification import OpObjectPredict
+    from ilastik.applets.thresholdTwoLevels.opThresholdTwoLevels import OpThresholdTwoLevels
+    from ilastik.applets.tracking.conservation import opConservationTracking
+    from ilastik.applets.trackingFeatureExtraction.opTrackingFeatureExtraction import OpTrackingFeatureExtraction
+
+    root = data_path / "inputdata"
+    raw = read_image(root / "smallVideo.h5", "data")
+    mask = read_image(root / "smallVideoSimpleSegmentation.h5") != 0
+    if from_predictions:
+        pipeline_type = (
+            api.AnimalConservationTrackingFromPredictionPipeline
+            if animal
+            else api.ConservationTrackingFromPredictionPipeline
+        )
         probabilities = xr.concat([xr.ones_like(mask, dtype=np.float32), xr.where(mask, 0.9, 0.1)], dim="c")
+        project = conservation_project(data_path, tmp_path, animal=animal, prediction_shape=probabilities.shape)
         args = {"prediction_maps": probabilities}
     else:
-        pipeline = api.ConservationTrackingFromBinaryPipeline.from_ilp_file(project)
+        pipeline_type = (
+            api.AnimalConservationTrackingFromBinaryPipeline if animal else api.ConservationTrackingFromBinaryPipeline
+        )
+        project = conservation_project(data_path, tmp_path, animal=animal)
         args = {"binary_image": mask.isel(c=0)}
+    pipeline = pipeline_type.from_ilp_file(project)
+
+    # This movie can yield the same labels with either merger graph.
+    resolver = Mock(wraps=opConservationTracking.IlastikMergerResolver)
+    monkeypatch.setattr(opConservationTracking, "IlastikMergerResolver", resolver)
 
     def reject_reconstruction(operator, *args, **kwargs):
         pytest.fail(f"{type(operator).__name__} was constructed during inference")
 
-    for operator in (OpTrackingFeatureExtraction, OpObjectPredict, OpThresholdTwoLevels, OpConservationTracking):
+    for operator in (
+        OpTrackingFeatureExtraction,
+        OpObjectPredict,
+        OpThresholdTwoLevels,
+        opConservationTracking.OpConservationTracking,
+    ):
         monkeypatch.setattr(operator, "__init__", reject_reconstruction)
 
     result = pipeline.get_tracking_result(raw.transpose("c", "x", "y", "t"), **args)
     assert result.dtype == np.uint32
     assert result.dims == raw.dims
-    assert len(np.unique(result)) == 4  # Three lineages and background.
+    assert resolver.call_args.kwargs["withFullGraph"] is animal
+    # Only the run without divisions marks false detections in this movie.
+    labels = np.unique(result)
+    assert len(labels[labels > 1]) == 3
+    assert (1 in labels) is animal
     np.testing.assert_array_equal(result != 0, mask)
 
     empty_inputs = {name: xr.zeros_like(image.isel(t=slice(0, 3))) for name, image in args.items()}
     repeated = pipeline.get_tracking_result(raw[:3], **empty_inputs)
     assert repeated.shape == raw[:3].shape
     assert not repeated.any()
+
+
+def test_animal_tracking_requires_trained_count_classifier(data_path, tmp_path):
+    project = conservation_project(data_path, tmp_path, animal=True)
+    with h5py.File(project, "r+") as f:
+        del f["CountClassification/ClassifierForests"]
+
+    with pytest.raises(ValueError, match="trained object count classifier"):
+        api.AnimalConservationTrackingFromBinaryPipeline.from_ilp_file(project)
 
 
 def test_conservation_tracking_without_division_classifier(data_path, tmp_path):
