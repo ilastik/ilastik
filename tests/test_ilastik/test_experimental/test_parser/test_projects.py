@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from ilastik.experimental.parser import (
+    AnimalConservationTrackingFromBinaryProject,
     AutocontextProject,
     NeuralNetworkClassificationProject,
     ObjectClassificationFromSegmentationProject,
@@ -103,6 +104,35 @@ def test_tracking_project(data_path, filename, project_type, division_weight):
     assert "Cell Division Features" in project.division_classifier.selected_features
     assert "Cell Division Features" in project.tracking_feature_extraction.division_features
     assert "RegionCenter" in project.tracking_feature_extraction.vigra_features["Standard Object Features"]
+
+
+def test_animal_tracking_project_sets_workflow_parameters(data_path):
+    path = data_path / "inputdata" / "smallVideoConservationTracking.ilp"
+    with h5py.File(BytesIO(path.read_bytes()), "r+") as f:
+        del f["workflowName"]
+        f["workflowName"] = "Animal Conservation Tracking Workflow from Binary Image"
+        del f["DivisionDetection"]
+        del f["TrackingFeatureExtraction/FeatureNamesDivision"]
+        # A previous run's flags must not override the workflow.
+        parameters = f["ConservationTracking/Parameters"]
+        parameters["withAnimalTracking"] = False
+        parameters["withDivisions"][()] = True
+        parameters["withMergerResolution"][()] = False
+        project = AnimalConservationTrackingFromBinaryProject.model_validate(f, context={"ilp_file": path})
+
+    assert project.tracking.parameters.with_animal_tracking
+    assert not project.tracking.parameters.with_divisions
+    assert not project.tracking.parameters.with_merger_resolution
+    assert project.tracking.parameters.max_objects == 2
+    assert project.division_classifier is None
+    assert project.tracking_feature_extraction.division_features == {}
+    assert isinstance(project.count_classifier.classifier, ParallelVigraRfLazyflowClassifier)
+
+
+def test_animal_tracking_requires_matching_workflow(data_path):
+    path = data_path / "inputdata" / "smallVideoConservationTracking.ilp"
+    with pytest.raises(ValidationError, match="Expected 'Animal Conservation Tracking Workflow from Binary Image'"):
+        AnimalConservationTrackingFromBinaryProject.from_ilp_file(path)
 
 
 @pytest.mark.parametrize("method, threshold, core_channel", [(0, 0.5, 0), (1, 0.2, 1)])

@@ -255,7 +255,7 @@ TrackingFeatureSelection = dict[str, dict[str, TrackingFeature]]
 
 class TrackingFeatureExtraction(BaseModel):
     vigra_features: TrackingFeatureSelection = Field(alias="FeatureNamesVigra")
-    division_features: TrackingFeatureSelection = Field(alias="FeatureNamesDivision")
+    division_features: TrackingFeatureSelection = Field(default_factory=dict, alias="FeatureNamesDivision")
 
 
 class TrackingClassifier(BaseModel):
@@ -288,6 +288,7 @@ class TrackingParameters(BaseModel):
     division_weight: H5Float = Field(alias="divWeight")
     transition_weight: H5Float = Field(alias="transWeight")
     with_divisions: H5Bool = Field(alias="withDivisions")
+    with_animal_tracking: H5Bool = Field(default=False, alias="withAnimalTracking")
     with_optical_correction: H5Bool = Field(alias="withOpticalCorrection")
     with_classifier_prior: H5Bool = Field(alias="withClassifierPrior")
     with_merger_resolution: H5Bool = Field(alias="withMergerResolution")
@@ -305,6 +306,15 @@ class TrackingParameters(BaseModel):
 
 class ConservationTracking(BaseModel):
     parameters: TrackingParameters = Field(alias="Parameters")
+
+
+class AnimalConservationTracking(ConservationTracking):
+    @model_validator(mode="after")
+    def _set_animal_mode(self) -> Self:
+        # The animal workflow sets these when connecting a lane, independently
+        # of the parameters saved by the last tracking run.
+        self.parameters = self.parameters.model_copy(update={"with_animal_tracking": True, "with_divisions": False})
+        return self
 
 
 class StructuredTracking(ConservationTracking):

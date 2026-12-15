@@ -18,6 +18,10 @@
 # on the ilastik web site at:
 #          http://ilastik.org/license.html
 ###############################################################################
+from ._projects import AnimalConservationTrackingFromBinaryProject as AnimalConservationTrackingFromBinaryProject
+from ._projects import (
+    AnimalConservationTrackingFromPredictionProject as AnimalConservationTrackingFromPredictionProject,
+)
 from ._projects import AutocontextProject as AutocontextProject
 from ._projects import ConservationTrackingFromBinaryProject as ConservationTrackingFromBinaryProject
 from ._projects import ConservationTrackingFromPredictionProject as ConservationTrackingFromPredictionProject
