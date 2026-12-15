@@ -144,6 +144,29 @@ class DatasetInfo(ABC):
     def shape5d(self) -> Shape5D:
         return Shape5D(**dict(zip(self.axiskeys, self.laneShape)))
 
+    def get_scale_matching_shape(self, target_shape: Dict[str, int]) -> str:
+        for scale_key, scale in self.scales.items():
+            if eq_shapes(scale.shape, target_shape):
+                return scale_key
+        raise DatasetConstraintError("DataSelection", f"No scale matches shape {target_shape}")
+
+    def has_scale_matching_shape(self, target_shape: Dict[str, int]) -> bool:
+        return any(eq_shapes(scale.shape, target_shape) for scale in self.scales.values())
+
+    def switch_to_scale_with_shape(self, target_shape: Dict[str, int]):
+        target_scale = self.get_scale_matching_shape(target_shape)
+        self.working_scale = target_scale
+        self.laneShape = self.scales[target_scale].shape.values_tuple()
+
+    def _get_active_scale(self, parent: Optional[Operator]) -> str:
+        # Preferably from parent
+        scale_slot = getattr(parent, "ActiveScale", None)
+        if scale_slot is not None and scale_slot.ready():
+            scale = scale_slot.value
+            if scale != DEFAULT_SCALE_KEY:
+                return scale
+        return self.working_scale
+
     @property
     @abstractmethod
     def legacy_location(self) -> str:
@@ -581,13 +604,9 @@ class MultiscaleUrlDatasetInfo(DatasetInfo):
         return self.url
 
     def create_data_reader(self, parent: Optional[Operator] = None, graph: Optional[Graph] = None) -> OutputSlot:
-        assert hasattr(parent, "ActiveScale"), "cannot make a multiscale dataset for consumer without scale"
-        active_scale = (
-            parent.ActiveScale.value
-            if parent.ActiveScale.ready() and parent.ActiveScale.value != DEFAULT_SCALE_KEY
-            else self.working_scale
+        op_reader = OpInputDataReader(
+            parent=parent, graph=graph, FilePath=self.url, ActiveScale=self._get_active_scale(parent)
         )
-        op_reader = OpInputDataReader(parent=parent, graph=graph, FilePath=self.url, ActiveScale=active_scale)
         return op_reader.Output
 
     @property
@@ -617,23 +636,6 @@ class MultiscaleUrlDatasetInfo(DatasetInfo):
         if "url" not in params:
             params["url"] = group["filePath"][()].decode()
         return super().from_h5_group(group, params)
-
-    def get_scale_matching_shape(self, target_shape: Dict[str, int]) -> str:
-        for scale_key, scale in self.scales.items():
-            if eq_shapes(scale.shape, target_shape):
-                return scale_key
-        raise DatasetConstraintError("DataSelection", f"No scale matches shape {target_shape}")
-
-    def has_scale_matching_shape(self, target_shape: Dict[str, int]) -> bool:
-        return any(eq_shapes(scale.shape, target_shape) for scale in self.scales.values())
-
-    def switch_to_scale_with_shape(self, target_shape: Dict[str, int]):
-        for scale_key, scale in self.scales.items():
-            if eq_shapes(scale.shape, target_shape):
-                self.working_scale = scale_key
-                self.laneShape = scale.shape.values_tuple()
-                return
-        raise DatasetConstraintError("DataSelection", f"No scale matches shape {target_shape}")
 
     @staticmethod
     def _nickname_from_url(url: str) -> str:
@@ -709,6 +711,8 @@ class FilesystemDatasetInfo(DatasetInfo):
         )
         meta = op_reader.Output.meta.copy()
         op_reader.cleanUp()
+        if "scales" not in info_kwargs:
+            info_kwargs["scales"] = meta.scales
         super().__init__(
             default_tags=meta.axistags,
             nickname=nickname or self.create_nickname(self.expanded_paths),
@@ -736,6 +740,7 @@ class FilesystemDatasetInfo(DatasetInfo):
             WorkingDirectory=self.base_dir,
             FilePath=self.filePath,
             SequenceAxis=self.sequence_axis,
+            ActiveScale=self._get_active_scale(parent),
         )
         return op_reader.Output
 
