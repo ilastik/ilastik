@@ -272,6 +272,9 @@ class DataExportGui(QWidget):
             # Re-connect the 'transaction' slot to apply all settings at once.
             self.topLevelOperator.TransactionSlot.setValue(True)
 
+            # cleanup dlg to prevent slot notifications
+            settingsDlg.cleanUp()
+
             # Discard the temporary model op
             opExportModelOp.cleanUp()
 
