@@ -54,6 +54,7 @@ from lazyflow.operators.opArrayPiper import OpArrayPiper
 from lazyflow.operators.opReorderAxes import OpReorderAxes
 from lazyflow.utility.helpers import get_default_axisordering, eq_shapes
 from lazyflow.utility.io_util.multiscaleStore import DEFAULT_SCALE_KEY
+from lazyflow.utility.io_util.tiff_encoding import to_ome
 from lazyflow.utility.pathHelpers import splitPath, globH5N5, globNpz, PathComponents, uri_to_Path
 
 
@@ -1193,7 +1194,13 @@ class OpDataSelectionGroup(Operator):
             unit1 = units1.get(key, "")
             unit2 = units2.get(key, "")
             if unit1 != unit2:
-                return False
+                if not unit1 or not unit2:
+                    return False
+                normalized1 = to_ome(unit1, key)
+                normalized2 = to_ome(unit2, key)
+                # Unknown units map to export defaults, not equivalent physical units.
+                if normalized1 in ("pixel", "") or normalized1 != normalized2:
+                    return False
         return True
 
 

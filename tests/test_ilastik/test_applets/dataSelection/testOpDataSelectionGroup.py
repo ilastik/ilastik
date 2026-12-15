@@ -24,7 +24,9 @@ import os
 from typing import Tuple
 
 import numpy
+import pytest
 import vigra
+from lazyflow.operators.opArrayPiper import OpArrayPiper
 from lazyflow.graph import Graph
 from ilastik.applets.dataSelection.opDataSelection import OpDataSelectionGroup, DatasetInfo
 from ilastik.applets.dataSelection.opDataSelection import FilesystemDatasetInfo
@@ -144,3 +146,38 @@ class TestOpDataSelectionGroup(object):
 
         # Ensure that files opened by the inner operators are closed before we exit.
         op.DatasetGroup.resize(0)
+
+
+@pytest.mark.parametrize(
+    "axis, unit1, unit2, expected",
+    [
+        ("x", "micron", "µm", True),
+        ("x", "micrometre", "micrometers", True),
+        ("x", "μm", "um", True),
+        ("x", "MILLIMETER", "mm", True),
+        ("x", "mm", "µm", False),
+        ("x", "Mm", "mm", False),
+        ("t", "seconds", "s", True),
+        ("t", "m", "minute", True),
+        ("t", "Ms", "ms", False),
+        ("t", "unknown-a", "unknown-b", False),
+        ("x", "unknown-a", "unknown-b", False),
+        ("x", "unknown", "pixel", False),
+        ("x", "unknown", "unknown", True),
+        ("x", "", "µm", False),
+        ("x", None, "µm", False),
+        ("x", "", "", True),
+    ],
+)
+def test_equivalent_axis_units(axis, unit1, unit2, expected):
+    """Compare known unit aliases without changing stored metadata."""
+    operators = [OpArrayPiper(graph=Graph()), OpArrayPiper(graph=Graph())]
+    for op, unit in zip(operators, [unit1, unit2]):
+        op.Input.setValue(vigra.taggedView(numpy.zeros((2,)), axis))
+        op.Output.meta.axis_units = {axis: unit}
+    slot1, slot2 = [op.Output for op in operators]
+
+    assert OpDataSelectionGroup._eq_units(slot1, slot2) == expected
+    assert OpDataSelectionGroup._eq_units(slot2, slot1) == expected
+    assert slot1.meta.axis_units == {axis: unit1}
+    assert slot2.meta.axis_units == {axis: unit2}
