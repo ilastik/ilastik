@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from ilastik.experimental.parser import (
     AnimalConservationTrackingFromBinaryProject,
     AutocontextProject,
+    ConservationTrackingFromBinaryProject,
     NeuralNetworkClassificationProject,
     ObjectClassificationFromSegmentationProject,
     PixelClassificationProject,
@@ -133,6 +134,14 @@ def test_animal_tracking_requires_matching_workflow(data_path):
     path = data_path / "inputdata" / "smallVideoConservationTracking.ilp"
     with pytest.raises(ValidationError, match="Expected 'Animal Conservation Tracking Workflow from Binary Image'"):
         AnimalConservationTrackingFromBinaryProject.from_ilp_file(path)
+
+
+def test_conservation_tracking_requires_division_features(data_path):
+    path = data_path / "inputdata" / "smallVideoConservationTracking.ilp"
+    with h5py.File(BytesIO(path.read_bytes()), "r+") as f:
+        del f["TrackingFeatureExtraction/FeatureNamesDivision"]
+        with pytest.raises(ValidationError, match=r"TrackingFeatureExtraction\.FeatureNamesDivision"):
+            ConservationTrackingFromBinaryProject.model_validate(f, context={"ilp_file": path})
 
 
 @pytest.mark.parametrize("method, threshold, core_channel", [(0, 0.5, 0), (1, 0.2, 1)])

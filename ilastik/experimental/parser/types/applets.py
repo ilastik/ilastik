@@ -255,6 +255,10 @@ TrackingFeatureSelection = dict[str, dict[str, TrackingFeature]]
 
 class TrackingFeatureExtraction(BaseModel):
     vigra_features: TrackingFeatureSelection = Field(alias="FeatureNamesVigra")
+    division_features: TrackingFeatureSelection = Field(alias="FeatureNamesDivision")
+
+
+class AnimalTrackingFeatureExtraction(TrackingFeatureExtraction):
     division_features: TrackingFeatureSelection = Field(default_factory=dict, alias="FeatureNamesDivision")
 
 

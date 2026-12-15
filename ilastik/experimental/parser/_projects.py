@@ -109,11 +109,13 @@ class ObjectClassificationFromProbabilitiesProject(_ObjectClassificationProjectB
 
 
 class _TrackingProjectBase(_WorkflowProjectBase):
-    tracking_feature_extraction: types.applets.TrackingFeatureExtraction = Field(alias="TrackingFeatureExtraction")
     count_classifier: types.applets.TrackingClassifier = Field(alias="CountClassification")
 
 
 class _AnimalConservationTrackingProjectBase(_TrackingProjectBase):
+    tracking_feature_extraction: types.applets.AnimalTrackingFeatureExtraction = Field(
+        alias="TrackingFeatureExtraction"
+    )
     tracking: types.applets.AnimalConservationTracking = Field(alias="ConservationTracking")
     division_classifier: ClassVar[None] = None
 
@@ -128,6 +130,7 @@ class AnimalConservationTrackingFromPredictionProject(_AnimalConservationTrackin
 
 
 class _TrackingProjectWithDivisions(_TrackingProjectBase):
+    tracking_feature_extraction: types.applets.TrackingFeatureExtraction = Field(alias="TrackingFeatureExtraction")
     division_classifier: types.applets.TrackingClassifier = Field(alias="DivisionDetection")
 
 
