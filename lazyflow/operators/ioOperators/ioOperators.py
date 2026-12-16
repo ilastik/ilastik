@@ -27,7 +27,6 @@ from builtins import range
 import os
 import math
 import logging
-import glob
 import h5py
 import z5py
 from collections import OrderedDict
@@ -44,6 +43,7 @@ from lazyflow.graph import OrderedSignal, Operator, OutputSlot, InputSlot
 from lazyflow.roi import roiToSlice, roiFromShape, determineBlockShape
 from lazyflow.utility.bigRequestStreamer import BigRequestStreamer
 from lazyflow.utility.helpers import bigintprod
+from lazyflow.utility.pathHelpers import expand_path_pattern
 
 
 class OpImageReader(Operator):
@@ -294,7 +294,7 @@ class OpStackLoader(Operator):
         # Parse list into separate globstrings and combine them
         for globString in globStrings.split(os.path.pathsep):
             s = globString.strip()
-            ret += sorted(glob.glob(s))
+            ret.extend(expand_path_pattern(s))
         return ret
 
 

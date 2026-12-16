@@ -20,12 +20,11 @@
 #          http://ilastik.org/license/
 ###############################################################################
 import os
-import glob
 
 from lazyflow.graph import Operator, InputSlot, OutputSlot
 from lazyflow.operators.generic import OpMultiArrayStacker
 from lazyflow.operators.ioOperators.opStreamingH5N5Reader import OpStreamingH5N5Reader
-from lazyflow.utility.pathHelpers import PathComponents
+from lazyflow.utility.pathHelpers import PathComponents, expand_path_pattern
 
 import logging
 
@@ -220,7 +219,7 @@ class OpStreamingH5N5SequenceReaderM(Operator):
         for globString in globStrings.split(os.path.pathsep):
             s = globString.strip()
             components = PathComponents(s)
-            tmp = sorted(glob.glob(components.externalPath))
+            tmp = expand_path_pattern(components.externalPath)
             external_paths.extend(tmp)
             internal_paths.extend([components.internalPath for i in range(len(tmp))])
         return external_paths, internal_paths

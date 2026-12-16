@@ -1,9 +1,9 @@
 from builtins import zip
 
 import os
-import glob
 
 from lazyflow.graph import Operator, InputSlot, OutputSlot
+from lazyflow.utility.pathHelpers import expand_path_pattern
 from lazyflow.operators.generic import OpMultiArrayStacker
 from lazyflow.operators.ioOperators.opTiffReader import OpTiffReader
 
@@ -133,5 +133,5 @@ class OpTiffSequenceReader(Operator):
         # Parse list into separate globstrings and combine them
         for globString in globStrings.split(os.path.pathsep):
             s = globString.strip()
-            ret += sorted(glob.glob(s))
+            ret.extend(expand_path_pattern(s))
         return ret

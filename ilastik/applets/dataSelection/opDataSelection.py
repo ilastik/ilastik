@@ -289,8 +289,10 @@ class DatasetInfo(ABC):
         expanded_paths = []
         missing_files = []
         for components in pathComponents:
-            externalPath = cwd / Path(components.externalPath).expanduser()
-            unglobbed_paths = glob.glob(str(externalPath))
+            external_path = Path(components.externalPath).expanduser()
+            # The project's working directory is literal even if its name
+            # contains characters with special meaning in an input pattern.
+            unglobbed_paths = [str(cwd / path) for path in glob.glob(str(external_path), root_dir=cwd)]
             if not unglobbed_paths:
                 missing_files.append(components.externalPath)
                 continue
@@ -311,7 +313,9 @@ class DatasetInfo(ABC):
     def globInternalPaths(cls, file_path: str, glob_str: str, cwd: str = None) -> List[str]:
         glob_str = glob_str.lstrip("/")
         internal_paths = set()
-        for path in cls.expand_path(file_path, cwd=cwd):
+        candidate = Path(cwd or Path.cwd()) / Path(file_path).expanduser()
+        paths = [candidate.as_posix()] if candidate.exists() else cls.expand_path(file_path, cwd=cwd)
+        for path in paths:
             f = None
             try:
                 if cls.pathIsNpz(path):
@@ -321,7 +325,7 @@ class DatasetInfo(ABC):
                     f = h5py.File(path, "r")
                 elif cls.pathIsN5(path):
                     try:
-                        f = z5py.N5File(path)
+                        f = z5py.N5File(path, mode="r")
                     except AttributeError as e:
                         # z5py.file doesn't check metadata cleanly:
                         # `metadata.get('n5') # AttributeError: 'NoneType' object has no attribute 'get'

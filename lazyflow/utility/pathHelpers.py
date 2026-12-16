@@ -26,6 +26,7 @@ import re
 import fnmatch
 import errno
 import pathlib
+from glob import glob
 from typing import List
 
 import h5py
@@ -83,6 +84,11 @@ class PathComponents(object):
                 extIndex = totalPath.find(x)
                 ext = x
 
+        # A regular file can be inside a directory whose name looks like a
+        # container. Prefer the actual file over an inferred dataset selector.
+        if ext and not totalPath.endswith(ext) and os.path.isfile(totalPath):
+            ext = None
+
         # Comments below refer to this example path:
         # /some/path/to/file.h5/with/internal/dataset
         if ext is not None:
@@ -105,7 +111,7 @@ class PathComponents(object):
                 self._internalDatasetName = os.path.split(self.internalPath)[1]  # dataset
         else:
             # For non-hdf5 files, use normal path/extension (no internal path)
-            (self._externalPath, self._extension) = os.path.splitext(totalPath)
+            self._externalPath, self._extension = os.path.splitext(totalPath)
             self._externalPath += self._extension
             self._internalPath = None
             self._internalDatasetName = None
@@ -411,6 +417,11 @@ def globH5N5(fileObject, globString):
 def globNpz(path: str, globString: str):
     with numpy.load(path, mmap_mode="r") as f:
         return sorted(globList(f.files, globString))
+
+
+def expand_path_pattern(pattern: str) -> List[str]:
+    """Expand a pattern or keep an already resolved, literal path."""
+    return [pattern] if os.path.exists(pattern) else sorted(glob(pattern))
 
 
 def globList(listOfPaths, globString):
