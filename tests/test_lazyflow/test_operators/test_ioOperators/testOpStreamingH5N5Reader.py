@@ -21,6 +21,7 @@
 ###############################################################################
 from typing import List
 
+import h5py
 import numpy
 import pytest
 import vigra
@@ -70,3 +71,23 @@ def test_reader_loads_data_with_axistags(graph, h5n5_file, data):
     assert op.OutputImage.meta.shape == data.shape
     assert op.OutputImage.meta.axistags == axistags
     numpy.testing.assert_array_equal(op.OutputImage.value, data)
+
+
+@pytest.mark.parametrize(
+    ("raw_drange", "expected_type"),
+    [
+        (numpy.array([0, 1], dtype=numpy.uint8), int),
+        (numpy.array([0.0, 1.0], dtype=numpy.float32), float),
+    ],
+)
+def test_reader_drange_uses_plain_python_numbers(graph, h5n5_file, data, raw_drange, expected_type):
+    h5n5_file.create_group("volume").create_dataset("data", data=data)
+    attr_value = raw_drange if isinstance(h5n5_file, h5py.File) else raw_drange.tolist()
+    h5n5_file["volume/data"].attrs["drange"] = attr_value
+    op = OpStreamingH5N5Reader(graph=graph)
+    op.H5N5File.setValue(h5n5_file)
+    op.InternalPath.setValue("volume/data")
+
+    drange = op.OutputImage.meta.drange
+    assert drange == tuple(raw_drange.tolist())
+    assert all(type(val) is expected_type for val in drange)

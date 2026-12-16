@@ -33,6 +33,7 @@ from qtpy import uic
 from qtpy.QtWidgets import QDialog
 
 from ilastik.applets.dataSelection.dataSelectionSerializer import DataSelectionSerializer
+from lazyflow.utility.helpers import to_python_numbers
 from .opDataSelection import (
     DatasetInfo,
     ProjectInternalDatasetInfo,
@@ -265,7 +266,11 @@ class DatasetInfoEditorWidget(QDialog):
                 nickname=self.nicknameEdit.text() if self.nicknameEdit.isEnabled() else info.nickname,
                 axistags=self.get_new_axes_tags() or info.axistags,
                 normalizeDisplay=info.normalizeDisplay if normalize is None else normalize,
-                drange=(info.laneDtype(new_drange[0]), info.laneDtype(new_drange[1])) if normalize else info.drange,
+                drange=(
+                    to_python_numbers((info.laneDtype(new_drange[0]), info.laneDtype(new_drange[1])))
+                    if normalize
+                    else info.drange
+                ),
                 display_mode=new_display_mode,
             )
             self.edited_infos.append(edited_info)

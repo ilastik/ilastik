@@ -34,7 +34,7 @@ import os
 
 from lazyflow.graph import Operator, InputSlot, OutputSlot
 from lazyflow.utility import Timer
-from lazyflow.utility.helpers import get_default_axisordering, bigintprod
+from lazyflow.utility.helpers import get_default_axisordering, bigintprod, to_python_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class OpStreamingH5N5Reader(Operator):
 
         # If the dataset specifies a datarange, add it to the slot metadata
         if "drange" in self._h5N5File[internalPath].attrs:
-            self.OutputImage.meta.drange = tuple(self._h5N5File[internalPath].attrs["drange"])
+            self.OutputImage.meta.drange = to_python_numbers(self._h5N5File[internalPath].attrs["drange"])
 
         # Same for display_mode
         if "display_mode" in self._h5N5File[internalPath].attrs:

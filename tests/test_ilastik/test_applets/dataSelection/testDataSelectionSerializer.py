@@ -102,3 +102,22 @@ def test06(serializer, internal_datasetinfo, empty_project_file, graph):
 
     assert operatorToLoad.Image[0].meta.shape == serializer.topLevelOperator.Image[0].meta.shape
     assert operatorToLoad.Image[0].meta.axistags == serializer.topLevelOperator.Image[0].meta.axistags
+
+
+def test_serialize_and_deserialize_drange_uses_plain_numbers(serializer, png_image, empty_project_file, graph):
+    info = FilesystemDatasetInfo(filePath=png_image.as_posix(), drange=(numpy.uint8(0), numpy.uint8(1)))
+    assert info.drange == (0, 1)
+    assert all(type(val) is int for val in info.drange)
+
+    serializer.topLevelOperator.DatasetGroup[0][0].setValue(info)
+    empty_project_file.create_dataset("ilastikVersion", data=b"1.0.0")
+    serializer.serializeToHdf5(empty_project_file, empty_project_file.filename)
+
+    operator_to_load = OpMultiLaneDataSelectionGroup(graph=graph)
+    operator_to_load.DatasetRoles.setValue(["Raw Data"])
+    deserializer = DataSelectionSerializer(operator_to_load, serializer.topGroupName)
+    deserializer.deserializeFromHdf5(empty_project_file, empty_project_file.filename, headless=True)
+
+    loaded_info = operator_to_load.DatasetGroup[0][0].value
+    assert loaded_info.drange == (0, 1)
+    assert all(type(val) is int for val in loaded_info.drange)

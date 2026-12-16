@@ -52,7 +52,7 @@ from lazyflow.operators.ioOperators import OpInputDataReader
 from lazyflow.operators.ioOperators import OpStreamingH5N5Reader
 from lazyflow.operators.opArrayPiper import OpArrayPiper
 from lazyflow.operators.opReorderAxes import OpReorderAxes
-from lazyflow.utility.helpers import get_default_axisordering, eq_shapes
+from lazyflow.utility.helpers import get_default_axisordering, eq_shapes, to_python_numbers
 from lazyflow.utility.io_util.multiscaleStore import DEFAULT_SCALE_KEY
 from lazyflow.utility.pathHelpers import splitPath, globH5N5, globNpz, PathComponents, uri_to_Path
 
@@ -131,7 +131,7 @@ class DatasetInfo(ABC):
         self.scales = scales or OrderedDict()
         self.allowLabels = allowLabels
         self.subvolume_roi = subvolume_roi
-        self.drange = drange
+        self.drange = to_python_numbers(drange) if drange is not None else None
         self.display_mode = display_mode  # choices: default, grayscale, rgba, random-colortable, binary-mask.
         self.nickname = nickname
         self.project_file = project_file
@@ -224,7 +224,7 @@ class DatasetInfo(ABC):
         if "normalizeDisplay" in data:
             params["normalizeDisplay"] = bool(data["normalizeDisplay"][()])
         if "drange" in data:
-            params["drange"] = tuple(data["drange"])
+            params["drange"] = to_python_numbers(data["drange"][()])
         if "display_mode" in data:
             params["display_mode"] = data["display_mode"][()].decode("utf-8")
         if "working_scale" in data:

@@ -6,12 +6,16 @@ import platform
 from typing import Tuple, List
 from unittest import mock
 
+import h5py
+import numpy
 import pytest
 from qtpy.QtGui import QStandardItemModel, QStandardItem
 from qtpy.QtWidgets import QComboBox, QMessageBox
 
-from ilastik.applets.dataSelection.datasetDetailedInfoTableModel import DatasetColumn
+from ilastik.applets.dataSelection.datasetDetailedInfoTableModel import DatasetColumn, DatasetDetailedInfoTableModel
 from ilastik.applets.dataSelection.datasetDetailedInfoTableView import DatasetDetailedInfoTableView
+from ilastik.applets.dataSelection.opDataSelection import FilesystemDatasetInfo, OpMultiLaneDataSelectionGroup
+from lazyflow.graph import Graph
 
 CI = os.environ.get("GITHUB_ACTIONS") or os.environ.get("APPVEYOR") or os.environ.get("ON_CIRCLE_CI")
 MAC = platform.system().lower() == "darwin"
@@ -209,3 +213,19 @@ def test_scale_select_disables_scale_options_not_available_in_other_roles(
                 lane,
                 str(enabled),
             ), f"scale option index {enabled} was supposed to be available"
+
+
+def test_data_range_column_displays_plain_python_numbers(tmp_path):
+    binary_h5 = tmp_path / "binary.h5"
+    with h5py.File(binary_h5, "w") as f:
+        ds = f.create_dataset("data", data=numpy.zeros((1, 4, 4, 1), dtype=numpy.uint8))
+        ds.attrs["drange"] = numpy.array([0, 1], dtype=numpy.uint8)
+
+    op = OpMultiLaneDataSelectionGroup(graph=Graph())
+    op.DatasetRoles.setValue(["Raw Data"])
+    op.WorkingDirectory.setValue(str(tmp_path))
+    op.DatasetGroup.resize(1)
+    op.DatasetGroup[0][0].setValue(FilesystemDatasetInfo(filePath=str(binary_h5)))
+
+    model = DatasetDetailedInfoTableModel(None, op, 0)
+    assert model.data(model.index(0, DatasetColumn.Range)) == "(0, 1)"

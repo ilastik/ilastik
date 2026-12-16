@@ -172,3 +172,8 @@ def eq_shapes(test: Mapping[str, int], ref: Mapping[str, int]) -> bool:
     test = clearscale.Shape(test)
     ref = clearscale.Shape(ref)
     return dict(test.without_axes("c").without_singletons()) == dict(ref.without_axes("c").without_singletons())
+
+
+def to_python_numbers(values: Iterable[numbers.Number]) -> Tuple[numbers.Number, ...]:
+    """Convert numeric scalars (including NumPy scalars) to plain Python builtins."""
+    return tuple(v.item() if isinstance(v, numpy.generic) else v for v in values)
