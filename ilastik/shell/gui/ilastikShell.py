@@ -105,7 +105,6 @@ from ilastik.shell.gui.importProjectDialog import ImportProjectDialog
 from ilastik.widgets.appletDrawerToolBox import AppletDrawerToolBox, AppletBarManager
 from ilastik.widgets.filePathButton import FilePathButton
 
-
 # Import all known workflows now to make sure they are all registered with getWorkflowFromName()
 import ilastik.workflows
 
@@ -134,6 +133,7 @@ class ShellActions:
         self.saveProjectAsAction = None
         self.saveProjectSnapshotAction = None
         self.importProjectAction = None
+        self.packageProjectAction = None
         self.closeAction = None
         self.quitAction = None
 
@@ -518,7 +518,7 @@ class IlastikShell(QMainWindow):
             # Navive menus also required for event-recorded tests
             self.menuBar().setNativeMenuBar(False)
 
-        (self._projectMenu, self._shellActions) = self._createProjectMenu()
+        self._projectMenu, self._shellActions = self._createProjectMenu()
         self._settingsMenu = self._createSettingsMenu()
         if ilastik_config.getboolean("ilastik", "debug"):
             self._debugMenu = self._createDebugMenu()
@@ -700,6 +700,9 @@ class IlastikShell(QMainWindow):
         shellActions.importProjectAction = menu.addAction("&Import Project...")
         shellActions.importProjectAction.setIcon(QIcon(ilastikIcons.Open))
         shellActions.importProjectAction.triggered.connect(self.onImportProjectActionTriggered)
+
+        shellActions.packageProjectAction = menu.addAction("&Package project...")
+        shellActions.packageProjectAction.triggered.connect(self.onPackageProjectActionTriggered)
 
         # Menu item: Download from DVID
         if _has_dvid_support:
@@ -1304,6 +1307,7 @@ class IlastikShell(QMainWindow):
         )  # Can't save a read-only project
         self._shellActions.saveProjectAsAction.setEnabled(projectIsOpen)
         self._shellActions.saveProjectSnapshotAction.setEnabled(projectIsOpen)
+        self._shellActions.packageProjectAction.setVisible(not projectIsOpen)
         if self._shellActions.closeAction is not None:
             self._shellActions.closeAction.setEnabled(projectIsOpen)
 
@@ -1731,23 +1735,33 @@ class IlastikShell(QMainWindow):
 
         return projectFilePath
 
+    @staticmethod
+    def _recentProjectDirectory():
+        mostRecentProjectPath = preferences.get("shell", "recently opened")
+        if mostRecentProjectPath:
+            return os.path.split(mostRecentProjectPath)[0]
+        return os.path.expanduser("~")
+
     def onOpenProjectActionTriggered(self):
         logger.debug("Open Project action triggered")
 
-        # Find the directory of the most recently opened project
-        mostRecentProjectPath = preferences.get("shell", "recently opened")
-        if mostRecentProjectPath:
-            defaultDirectory = os.path.split(mostRecentProjectPath)[0]
-        else:
-            defaultDirectory = os.path.expanduser("~")
-
-        projectFilePath = self.getProjectPathToOpen(defaultDirectory)
+        projectFilePath = self.getProjectPathToOpen(self._recentProjectDirectory())
         if projectFilePath is not None:
             # Make sure the user is finished with the currently open project
             if not self.ensureNoCurrentProject():
                 return
 
             self.openProjectFile(projectFilePath)
+
+    def onPackageProjectActionTriggered(self):
+        if self.projectManager is not None and not self.projectManager.closed:
+            return
+
+        from .packageProjectDialog import PackageProjectDialog
+
+        dialog = PackageProjectDialog(self._recentProjectDirectory(), self)
+        dialog.exec_()
+        dialog.deleteLater()
 
     def openProjectFile(self, projectFilePath, force_readonly=False):
         """
@@ -2166,6 +2180,7 @@ class IlastikShell(QMainWindow):
         """
         self._shellActions.openProjectAction.setEnabled(enabled)
         self._shellActions.importProjectAction.setEnabled(enabled)
+        self._shellActions.packageProjectAction.setEnabled(enabled)
         self._shellActions.quitAction.setEnabled(enabled)
         if self._shellActions.closeAction is not None:
             self._shellActions.closeAction.setEnabled(enabled)
