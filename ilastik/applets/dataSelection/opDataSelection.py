@@ -30,6 +30,7 @@ from collections import OrderedDict
 from numbers import Number
 from pathlib import Path
 from typing import List, Tuple, Dict, Optional, Union, Callable, Set
+from urllib.parse import unquote
 
 import clearscale
 import h5py
@@ -281,7 +282,7 @@ class DatasetInfo(ABC):
         return str(uuid.uuid1())
 
     @classmethod
-    def expand_path(cls, file_path: str, cwd: str = None) -> List[str]:
+    def expand_path(cls, file_path: str, cwd: str = None, *, require_all_matches: bool = False) -> List[str]:
         """Expands path with globs and colons into a list of absolute paths"""
         cwd = Path(cwd) if cwd else Path.cwd()
         pathComponents = [PathComponents(path) for path in splitPath(file_path)]
@@ -298,6 +299,8 @@ class DatasetInfo(ABC):
                     expanded_paths.append(ext_path)
                     continue
                 internal_paths = cls.globInternalPaths(ext_path, components.internalPath)
+                if require_all_matches and not internal_paths:
+                    missing_files.append(os.path.join(ext_path, components.internalPath.lstrip("/")))
                 expanded_paths.extend([os.path.join(ext_path, int_path) for int_path in internal_paths])
 
         if missing_files:
@@ -557,11 +560,27 @@ class DummyDatasetInfo(DatasetInfo):
         return super().from_h5_group(data, params)
 
 
+def resolve_dataset_url(url: str, project_path: str | Path | None) -> str:
+    """Resolve a project-relative file URI while retaining ordinary absolute URLs."""
+    if not url.startswith("file:") or url.startswith("file:/"):
+        return url
+    path = Path(unquote(url.removeprefix("file:")))
+    if path.is_absolute():
+        return path.as_uri()
+    if project_path is None:
+        raise ValueError(f"A project file is required for the relative URI {url!r}")
+    return (Path(project_path).absolute().parent / path).as_uri()
+
+
 class MultiscaleUrlDatasetInfo(DatasetInfo):
-    def __init__(self, *, url: str, nickname: str = "", **info_kwargs):
-        self.url = url
+    def __init__(self, *, url: str, nickname: str = "", project_file: h5py.File = None, **info_kwargs):
+        self._stored_url = url
+        self.url = resolve_dataset_url(url, project_file.filename if project_file is not None else None)
         op_reader = OpInputDataReader(graph=Graph(), FilePath=self.url)
-        meta = op_reader.Output.meta.copy()
+        try:
+            meta = op_reader.Output.meta.copy()
+        finally:
+            op_reader.cleanUp()
         super().__init__(
             default_tags=meta.axistags,
             nickname=nickname or self._nickname_from_url(url),
@@ -569,6 +588,7 @@ class MultiscaleUrlDatasetInfo(DatasetInfo):
             laneDtype=meta.dtype,
             axis_units=meta.axis_units,
             scales=meta.scales,
+            project_file=project_file,
             **info_kwargs,
         )
 
@@ -608,7 +628,8 @@ class MultiscaleUrlDatasetInfo(DatasetInfo):
 
     def to_json_data(self) -> Dict:
         out = super().to_json_data()
-        out["url"] = self.url
+        out["filePath"] = self._stored_url.encode("utf-8")
+        out["url"] = self._stored_url
         return out
 
     @classmethod
@@ -742,7 +763,15 @@ class FilesystemDatasetInfo(DatasetInfo):
     @classmethod
     def from_h5_group(cls, data: h5py.Group):
         params = {"project_file": data.file, "filePath": data["filePath"][()].decode("utf-8")}
+        if "sequence_axis" in data:
+            params["sequence_axis"] = data["sequence_axis"][()].decode("utf-8")
         return super().from_h5_group(data, params)
+
+    def to_json_data(self) -> Dict:
+        out = super().to_json_data()
+        if self.sequence_axis and self.is_stack():
+            out["sequence_axis"] = self.sequence_axis.encode("utf-8")
+        return out
 
     def isHdf5(self) -> bool:
         return any(self.pathIsHdf5(ep) for ep in self.external_paths)

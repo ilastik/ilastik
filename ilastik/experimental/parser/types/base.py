@@ -232,6 +232,11 @@ class DatasetInfo(ILPBase, ILPLocationAware):
     file_path: Annotated[Path, BeforeValidator(deserialize_string_from_h5)] | None = Field(
         default=None, alias="filePath"
     )
+    # A saved link can be a URI or a path list. Keep the original text for consumers
+    # that must distinguish those from a single filesystem path.
+    file_path_text: H5String | None = Field(default=None, validation_alias="filePath", exclude=True)
+    inner_path: H5String | None = None
+    sequence_axis: H5String | None = None
     location: H5String | None = None
     nickname: H5String | None = None
     normalize_display: H5Bool | None = Field(default=None, alias="normalizeDisplay")
