@@ -35,3 +35,18 @@ $ jupyter notebook --notebook-dir .
 
 # to close the server hit `ctrl + c` in the terminal shut down the server by confirming with `y`
 ```
+
+### New API examples
+
+- [Neural Network Classification](neural_network_classification_api/neural-network-classification-api.ipynb)
+- [Trainable Domain Adaptation](trainable_domain_adaptation_api/trainable-domain-adaptation-api.ipynb)
+- [Object Classification](object_classification_api/object-classification-api.ipynb)
+- [Conservation Tracking](conservation_tracking_api/conservation-tracking-api.ipynb)
+- [Animal Conservation Tracking](animal_conservation_tracking_api/animal-conservation-tracking-api.ipynb)
+- [Structured Learning Tracking](structured_tracking_api/structured-tracking-api.ipynb)
+
+Create and activate the environment from the example's `environment.yml` as shown above.
+If the installed `ilastik-core` does not yet include these APIs, run
+`python -m pip install --no-deps -e .` from the root of this checkout in the activated environment.
+Start Jupyter from the example folder so the notebook can find its inputs.
+Each notebook lists the project files to save from the ilastik GUI and any additional data to supply.

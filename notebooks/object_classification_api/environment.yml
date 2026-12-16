@@ -1,0 +1,11 @@
+channels:
+  - ilastik-forge
+  - conda-forge
+dependencies:
+  - ilastik-core
+  - notebook
+  - pip
+  - matplotlib
+  - h5py
+  - imageio
+  - vigra

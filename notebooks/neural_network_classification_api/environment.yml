@@ -1,0 +1,10 @@
+channels:
+  - ilastik-forge
+  - conda-forge
+dependencies:
+  - ilastik-core
+  - notebook
+  - pip
+  - matplotlib
+  - imageio
+  - tiktorch
