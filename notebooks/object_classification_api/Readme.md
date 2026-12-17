@@ -1,3 +1,3 @@
-Run Object Classification from Python with a binary segmentation, an instance label image, or pixel probability maps.
+Run Object Classification from Python using saved ilastik projects for pixel probability maps, a binary segmentation, or an instance label image.
 
-See [our notebook README](../Readme.md#new-api-examples) for environment setup and [the notebook](object-classification-api.ipynb) for the required project and input files.
+See [our notebook README](../Readme.md) for setup instructions.
