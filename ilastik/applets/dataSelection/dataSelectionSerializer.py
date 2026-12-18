@@ -235,27 +235,29 @@ class DataSelectionSerializer(AppletSerializer):
 
         self._dirty = force_dirty
 
+    @classmethod
+    def dataset_info_class_from_h5(cls, infoGroup):
+        if "__class__" in infoGroup:
+            return cls.InfoClassNames[infoGroup["__class__"][()].decode("utf-8")]
+
+        location = infoGroup["location"][()].decode("utf-8")
+        if location == "FileSystem":
+            filePath = infoGroup["filePath"][()].decode("utf-8")
+            if isUrl(filePath):
+                return UrlDatasetInfo
+            if isRelative(filePath):
+                return RelativeFilesystemDatasetInfo
+            return FilesystemDatasetInfo
+        if location == "ProjectInternal":
+            return ProjectInternalDatasetInfo
+        return PreloadedArrayDatasetInfo
+
     def _readDatasetInfo(self, infoGroup, projectFilePath, headless):
         # Unready datasets are represented with an empty group.
         if len(infoGroup) == 0:
             return None, False
 
-        if "__class__" in infoGroup:
-            info_class = self.InfoClassNames[infoGroup["__class__"][()].decode("utf-8")]
-        else:  # legacy support
-            location = infoGroup["location"][()].decode("utf-8")
-            if location == "FileSystem":  # legacy support: a lot of DatasetInfo types are saved as "FileSystem"
-                filePath = infoGroup["filePath"][()].decode("utf-8")
-                if isUrl(filePath):
-                    info_class = UrlDatasetInfo
-                elif isRelative(filePath):
-                    info_class = RelativeFilesystemDatasetInfo
-                else:
-                    info_class = FilesystemDatasetInfo
-            elif location == "ProjectInternal":
-                info_class = ProjectInternalDatasetInfo
-            else:
-                info_class = PreloadedArrayDatasetInfo
+        info_class = self.dataset_info_class_from_h5(infoGroup)
 
         dirty = False
 

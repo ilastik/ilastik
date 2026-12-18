@@ -26,6 +26,7 @@ from ._pipelines import from_project_file as from_project_file
 from ._pipelines import ObjectClassificationFromSegmentationPipeline as ObjectClassificationFromSegmentationPipeline
 from ._pipelines import ObjectClassificationFromLabelImagePipeline as ObjectClassificationFromLabelImagePipeline
 from ._pipelines import ObjectClassificationFromPredictionPipeline as ObjectClassificationFromPredictionPipeline
+from ._pipelines import ObjectClassificationPipeline as ObjectClassificationPipeline
 from ._project_packaging import ProjectPackageCancelled as ProjectPackageCancelled
 from ._project_packaging import ProjectPackageError as ProjectPackageError
 from ._project_packaging import ProjectPackagePlan as ProjectPackagePlan

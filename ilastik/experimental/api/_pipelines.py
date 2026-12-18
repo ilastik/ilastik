@@ -26,6 +26,7 @@ from threading import Lock
 import warnings
 from typing import Literal, Union
 
+import h5py
 import numpy
 import vigra
 import xarray
@@ -53,6 +54,13 @@ from lazyflow.operators import OpReorderAxes
 from lazyflow.operators.classifierOperators import OpClassifierPredict
 from lazyflow.operators.generic import OpMultiArrayStacker, OpMultiChannelSelector, OpPixelOperator
 
+from ._cross_validation import (
+    configure_pixel_features,
+    configure_threshold,
+    cross_validate_objects,
+    cross_validate_pixels,
+)
+
 
 class Pipeline(ABC):
     def __init__(self) -> None:
@@ -75,10 +83,7 @@ class _PixelClassificationPipeline(Pipeline):
         self._num_channels = project.input_data.num_channels
         self._num_spatial_dims = len(project.input_data.spatial_axes)
         features = OpFeatureSelection(graph=self._graph)
-        features.FeatureIds.setValue(project.feature_matrix.feature_ids)
-        features.Scales.setValue(project.feature_matrix.scales)
-        features.SelectionMatrix.setValue(project.feature_matrix.selections)
-        features.ComputeIn2d.setValue(project.feature_matrix.compute_in_2d.tolist())
+        configure_pixel_features(features, project.feature_matrix)
 
         self._pixel_input = features.InputImage
         if axis_order is not None:
@@ -169,7 +174,21 @@ class PixelClassificationPipeline(_PixelClassificationPipeline):
 
     def __init__(self, project: parser.PixelClassificationProject):
         super().__init__()
+        self._project = project
         self._setup_pixel_classifier(project, axis_order=ensure_channel_axis(project.input_data.axis_order))
+
+    def cross_validate(self, n_folds: int = 5) -> numpy.ndarray:
+        """Return out-of-fold counts for saved labeled pixels in stratified folds.
+
+        Rows are true classes and columns are predicted classes, in project
+        label order. Each labeled pixel is held out once, and each fold fits a
+        fresh classifier using the saved feature selection and classifier factory.
+        Pixels from the same image can occur in different folds.
+
+        The saved training images must be accessible. Choose between 2 folds
+        and the total number of labeled pixels.
+        """
+        return cross_validate_pixels(self._project, n_folds)
 
     def predict(self, data: Union[vigra.VigraArray, xarray.DataArray]) -> xarray.DataArray:
         warnings.warn(
@@ -540,14 +559,7 @@ class _ThresholdingPipeline(_ObjectsPipeline):
             raise ValueError("A thresholding channel saved in the project is outside the input channel range")
 
         self._threshold = OpThresholdTwoLevels(graph=self._graph)
-        self._threshold.MinSize.setValue(settings.min_size)
-        self._threshold.MaxSize.setValue(settings.max_size)
-        self._threshold.LowThreshold.setValue(settings.low_threshold)
-        self._threshold.HighThreshold.setValue(settings.high_threshold)
-        self._threshold.SmootherSigma.setValue(settings.sigmas.model_dump())
-        self._threshold.Channel.setValue(settings.channel)
-        self._threshold.CoreChannel.setValue(settings.core_channel)
-        self._threshold.CurOperator.setValue(settings.threshold_operator)
+        configure_threshold(self._threshold, settings)
         self._segmentation_slot.connect(self._threshold.Output)
 
     def _set_segmentation_input(self, second_input: Union[vigra.VigraArray, xarray.DataArray]) -> None:
@@ -570,8 +582,27 @@ class _ThresholdingPipeline(_ObjectsPipeline):
         self._threshold.InputImage.setValue(image, check_changed=False, extra_meta={"drange": drange})
 
 
-class _ObjectClassificationPipeline(_ObjectsPipeline):
+class ObjectClassificationPipeline(_ObjectsPipeline):
+    """Load an Object Classification pipeline for the project's saved input type."""
+
     _extraction_type: type[OpObjectExtractionBase] = OpObjectExtraction
+
+    @classmethod
+    def from_ilp_file(cls, path: str | Path) -> "ObjectClassificationPipeline":
+        """Load a trained binary-image, label-image, or probability-map project."""
+        segmentation = parser.ObjectClassificationFromSegmentationProject.expected_workflow
+        label_image = parser.ObjectClassificationFromLabelImageProject.expected_workflow
+        probabilities = parser.ObjectClassificationFromProbabilitiesProject.expected_workflow
+        variants = {
+            segmentation: ObjectClassificationFromSegmentationPipeline,
+            label_image: ObjectClassificationFromLabelImagePipeline,
+            probabilities: ObjectClassificationFromPredictionPipeline,
+        }
+        with h5py.File(path, "r") as file:
+            workflow = file["workflowName"].asstr()[()]
+        if workflow not in variants:
+            raise ValueError(f"Unsupported Object Classification workflow: {workflow!r}")
+        return variants[workflow].from_ilp_file(str(path))
 
     def __init__(self, project: _ObjectClassificationProjectBase):
         super().__init__()
@@ -586,6 +617,19 @@ class _ObjectClassificationPipeline(_ObjectsPipeline):
         self._relabel.Image.connect(self._extraction.LabelImage)
         self._relabel.Features.connect(self._extraction.RegionFeatures)
         self._relabel.ObjectMap.connect(predict.Predictions)
+
+    def cross_validate(self, n_folds: int = 5) -> numpy.ndarray:
+        """Return out-of-fold counts for saved labeled objects in stratified folds.
+
+        Rows are true classes and columns are predicted classes, in project
+        label order. Each labeled object is held out once, and each fold fits a
+        fresh classifier on the remaining objects. Objects from the same image
+        can occur in different folds.
+
+        The saved training inputs must be accessible. Choose between 2 folds
+        and the total number of labeled objects.
+        """
+        return cross_validate_objects(self._project, n_folds)
 
     def _get_object_predictions(
         self,
@@ -603,7 +647,7 @@ class _ObjectClassificationPipeline(_ObjectsPipeline):
         return xarray.DataArray(ordered, dims=tuple(self._output_axes))
 
 
-class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline):
+class ObjectClassificationFromSegmentationPipeline(ObjectClassificationPipeline):
     """
     Classify objects in a semantic segmentation using a trained ilastik project.
 
@@ -649,7 +693,7 @@ class ObjectClassificationFromSegmentationPipeline(_ObjectClassificationPipeline
         return self._get_object_predictions(raw_data, segmentation_image)
 
 
-class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
+class ObjectClassificationFromLabelImagePipeline(ObjectClassificationPipeline):
     """
     Classify objects in an integer label image using a trained ilastik project.
 
@@ -687,7 +731,7 @@ class ObjectClassificationFromLabelImagePipeline(_ObjectClassificationPipeline):
         return self._get_object_predictions(raw_data, label_image)
 
 
-class ObjectClassificationFromPredictionPipeline(_ThresholdingPipeline, _ObjectClassificationPipeline):
+class ObjectClassificationFromPredictionPipeline(_ThresholdingPipeline, ObjectClassificationPipeline):
     """
     Classify objects from pixel probability maps using a trained ilastik project.
 
