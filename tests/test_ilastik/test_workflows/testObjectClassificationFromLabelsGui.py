@@ -197,6 +197,12 @@ class TestObjectClassificationWorkflowLabels(ShellGuiTestCaseBase):
                 for k, v in relabel_dict.items():
                     assert relabel_dict_expected[k] == v
 
+            for lane in [0, 1]:
+                op = object_feature_selection_applet.topLevelOperator.getLane(lane)
+                assert op.SelectedChannels.value == (0,)
+
+            shell.projectManager.saveProject()
+
         self.exec_in_shell(impl)
 
     def test_03_closed_state(self):
