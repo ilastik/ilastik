@@ -1,3 +1,3 @@
-Run Animal Conservation Tracking from Python with a binary segmentation or pixel probability maps.
+Run Animal Conservation Tracking from Python using saved ilastik projects for a binary segmentation or pixel probability maps.
 
-See [our notebook README](../Readme.md#new-api-examples) for environment setup and [the notebook](animal-conservation-tracking-api.ipynb) for the required project and input files.
+See [our notebook README](../Readme.md) for setup instructions.
