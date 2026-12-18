@@ -1001,6 +1001,16 @@ def replace_missing(a):
     return rows, cols
 
 
+_DEFAULT_TREE_COUNT = 100
+_DEFAULT_FOREST_COUNT = 1
+
+
+def object_classifier_factory(
+    num_labels: int, tree_count: int = _DEFAULT_TREE_COUNT, forest_count: int = _DEFAULT_FOREST_COUNT
+) -> ParallelVigraRfLazyflowClassifierFactory:
+    return ParallelVigraRfLazyflowClassifierFactory(tree_count, forest_count, labels=list(range(1, num_labels + 1)))
+
+
 class OpObjectTrain(Operator):
     """Trains a random forest on all labeled objects."""
 
@@ -1013,14 +1023,14 @@ class OpObjectTrain(Operator):
     Features = InputSlot(level=1, rtype=List, stype=Opaque)
     SelectedFeatures = InputSlot(rtype=List, stype=Opaque)
     FixClassifier = InputSlot(stype="bool")
-    ForestCount = InputSlot(stype="int", value=1)
+    ForestCount = InputSlot(stype="int", value=_DEFAULT_FOREST_COUNT)
 
     Classifier = OutputSlot()
     BadObjects = OutputSlot(stype=Opaque)
 
     def __init__(self, *args, **kwargs):
         super(OpObjectTrain, self).__init__(*args, **kwargs)
-        self._tree_count = 100
+        self._tree_count = _DEFAULT_TREE_COUNT
         self.FixClassifier.setValue(False)
 
         self._touched_slots = set()
@@ -1140,10 +1150,7 @@ class OpObjectTrain(Operator):
         if featMatrix.size == 0 or labelsMatrix.size == 0:
             result[:] = None
             return
-        allLabels = list(map(int, list(range(1, numLabels + 1))))
-        classifier_factory = ParallelVigraRfLazyflowClassifierFactory(
-            self._tree_count, self.ForestCount.value, labels=allLabels
-        )
+        classifier_factory = object_classifier_factory(numLabels, self._tree_count, self.ForestCount.value)
         classifier = classifier_factory.create_and_train(
             featMatrix.astype(numpy.float32), numpy.asarray(labelsMatrix, dtype=numpy.uint32)
         )
