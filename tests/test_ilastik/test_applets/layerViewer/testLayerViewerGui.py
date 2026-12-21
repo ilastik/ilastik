@@ -29,6 +29,32 @@ def make_simple_op():
     return op
 
 
+def test_float_binary_mask_uses_integer_pixels_for_display():
+    op = make_simple_op()
+    mask = numpy.array([[[0.0, 0.5], [1.0, 0.0]]], dtype=numpy.float32)
+    op.Image.setValue(mask)
+    op.Output.meta.axistags = vigra.defaultAxistags("xyz")
+
+    layer = LayerViewerGui._create_binary_mask_layer_from_slot(op.Output)
+    display_slot = layer.datasources[0].dataSlot
+
+    assert numpy.issubdtype(display_slot.meta.dtype, numpy.integer)
+    numpy.testing.assert_array_equal(display_slot[:].wait(), (mask != 0).astype(numpy.uint8))
+    numpy.testing.assert_array_equal(op.Output[:].wait(), mask)
+
+
+def test_integer_binary_mask_keeps_original_display_slot():
+    op = make_simple_op()
+    mask = numpy.array([[[0, 1], [1, 0]]], dtype=numpy.uint8)
+    op.Image.setValue(mask)
+    op.Output.meta.axistags = vigra.defaultAxistags("xyz")
+
+    layer = LayerViewerGui._create_binary_mask_layer_from_slot(op.Output)
+
+    assert layer.datasources[0].dataSlot is op.Output
+    numpy.testing.assert_array_equal(layer.datasources[0].dataSlot[:].wait(), mask)
+
+
 @pytest.mark.parametrize("prefer_2d", [True, False])
 def test_layer_update_respects_2d_default(prefer_2d):
     # This test relies on the default implementation of LayerViewerGui.setupLayers provided in the base class.
