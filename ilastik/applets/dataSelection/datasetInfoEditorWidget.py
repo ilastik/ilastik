@@ -78,10 +78,11 @@ class DatasetInfoEditorWidget(QDialog):
         uiFilePath = os.path.join(localDir, "datasetInfoEditorWidget.ui")
         uic.loadUi(uiFilePath, self)
 
-        self.rangeMinSpinBox.valueChanged.connect(self.validate_new_data)
         self.rangeMaxSpinBox.setMinimum(max(get_dtype_info(info.laneDtype).min for info in infos))
         self.rangeMaxSpinBox.valueChanged.connect(self.validate_new_data)
         self.rangeMaxSpinBox.setMaximum(min(get_dtype_info(info.laneDtype).max for info in infos))
+        self.rangeMinSpinBox.valueChanged.connect(self.validate_new_data)
+        self.rangeMinSpinBox.setMaximum(self.rangeMaxSpinBox.maximum())
         self.clearRangeButton.clicked.connect(self.clearNormalization)
         self.clearNormalization()
 
