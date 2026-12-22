@@ -83,6 +83,9 @@ class DatasetInfoEditorWidget(QDialog):
         self.rangeMaxSpinBox.setMaximum(min(get_dtype_info(info.laneDtype).max for info in infos))
         self.rangeMinSpinBox.valueChanged.connect(self.validate_new_data)
         self.rangeMinSpinBox.setMaximum(self.rangeMaxSpinBox.maximum())
+        if any(numpy.issubdtype(info.laneDtype, numpy.integer) for info in infos):
+            self.rangeMinSpinBox.setSingleStep(1)
+            self.rangeMaxSpinBox.setSingleStep(1)
         self.clearRangeButton.clicked.connect(self.clearNormalization)
         self.clearNormalization()
 

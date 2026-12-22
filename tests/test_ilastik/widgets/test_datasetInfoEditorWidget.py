@@ -132,6 +132,35 @@ def test_datasetinfo_editor_widget_modifies_single_info(qtbot, png_image, empty_
     assert edited_info.filePath == Path(png_image).absolute().as_posix()
 
 
+@pytest.mark.parametrize(
+    "dtypes, expected",
+    [
+        ((numpy.uint8,), (11, 21)),
+        ((numpy.float32,), (10.1, 20.1)),
+        ((numpy.float32, numpy.uint8), (11, 21)),
+        ((numpy.uint8, numpy.float32), (11, 21)),
+    ],
+)
+def test_datasetinfo_editor_widget_sets_normalization_step_by_dtype(
+    qtbot, tmp_path, empty_project_file, dtypes, expected
+):
+    infos = []
+    for dtype in dtypes:
+        path = tmp_path / f"{dtype.__name__}.npy"
+        numpy.save(path, numpy.zeros((10, 20), dtype=dtype))
+        infos.append(FilesystemDatasetInfo(filePath=str(path), project_file=empty_project_file))
+
+    widget = create_and_modify_widget(qtbot, infos, empty_project_file, normalizeDisplay=True, drange=(10, 20))
+    widget.rangeMinSpinBox.stepUp()
+    widget.rangeMaxSpinBox.stepUp()
+
+    assert widget.get_new_drange() == pytest.approx(expected)
+    edited_infos = accept_widget(qtbot, widget)
+    assert len(edited_infos) == len(infos)
+    for info in edited_infos:
+        assert info.drange == pytest.approx(expected)
+
+
 def test_datasetinfo_editor_widget_shows_correct_data_on_multiple_info(
     qtbot, png_image, another_png_image, empty_project_file
 ):
