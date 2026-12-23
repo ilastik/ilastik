@@ -149,7 +149,7 @@ class TestMovedImages:
     def load_after_moving(self, serializer, empty_project_file, graph, tmp_path):
         """Saves a project with these images, moves them, and returns the value of each image that is loaded again"""
 
-        def load(moves):
+        def load(moves, very_old_project=False):
             serializer.topLevelOperator.DatasetGroup.resize(len(moves))
             for lane, (old, _) in enumerate(moves):
                 path = tmp_path / old
@@ -159,6 +159,14 @@ class TestMovedImages:
                 serializer.topLevelOperator.DatasetGroup[lane][0].setValue(info)
             empty_project_file.create_dataset("ilastikVersion", data=b"1.0.0")
             serializer.serializeToHdf5(empty_project_file, empty_project_file.filename)
+
+            if very_old_project:  # There were no roles yet, so a lane was a single image
+                top_group = empty_project_file[serializer.topGroupName]
+                del top_group["Role Names"]
+                for lane in list(top_group["infos"]):
+                    top_group.move(f"infos/{lane}/Raw Data", "image")
+                    del top_group["infos"][lane], top_group["image/__class__"]
+                    top_group.move("image", f"infos/{lane}")
 
             for old, new in moves:
                 (tmp_path / new).parent.mkdir(parents=True, exist_ok=True)
@@ -202,4 +210,11 @@ class TestMovedImages:
         user.selects = [[tmp_path / "new" / name for name in ("c.png", "a.png", "b.png")]]
 
         assert load_after_moving(moves) == [0, 1, 2]
+        assert user.call_count == 1
+
+    def test_asks_only_once_in_very_old_projects(self, user, load_after_moving, tmp_path):
+        moves = [("old/a.png", "new/a.png"), ("old/b.png", "new/b.png")]
+        user.selects = [[tmp_path / "new/a.png"]]
+
+        assert load_after_moving(moves, very_old_project=True) == [0, 1]
         assert user.call_count == 1
