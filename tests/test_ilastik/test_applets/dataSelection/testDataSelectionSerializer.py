@@ -19,12 +19,14 @@
 # 		   http://ilastik.org/license.html
 ###############################################################################
 import os
+import shutil
 import h5py
 import vigra
 import numpy
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 import pytest
 
 from ilastik.applets.dataSelection.opDataSelection import (
@@ -34,6 +36,7 @@ from ilastik.applets.dataSelection.opDataSelection import (
 )
 from ilastik.applets.dataSelection.opDataSelection import ProjectInternalDatasetInfo, FilesystemDatasetInfo
 from ilastik.applets.dataSelection.dataSelectionSerializer import DataSelectionSerializer
+from qtpy.QtWidgets import QMessageBox
 
 
 import logging
@@ -121,3 +124,82 @@ def test_serialize_and_deserialize_drange_uses_plain_numbers(serializer, png_ima
     loaded_info = operator_to_load.DatasetGroup[0][0].value
     assert loaded_info.drange == (0, 1)
     assert all(type(val) is int for val in loaded_info.drange)
+
+
+class TestMovedImages:
+    """
+    Images were moved after the project was saved, so they can't be found when the project is opened
+
+    xref: https://github.com/ilastik/ilastik/issues/2686
+    """
+
+    @pytest.fixture
+    def user(self):
+        """Clicks "Yes" if ilastik asks to look for a missing file, and then selects the next files of `user.selects`"""
+        with (
+            patch("qtpy.QtWidgets.QMessageBox.question") as question,
+            patch("ilastik.widgets.ImageFileDialog.ImageFileDialog") as dialog,
+        ):
+            question.side_effect = lambda parent, title, text, buttons: QMessageBox.Yes
+            question.selects = []
+            dialog.return_value.getSelectedPaths.side_effect = lambda: question.selects.pop(0)
+            yield question
+
+    @pytest.fixture
+    def load_after_moving(self, serializer, empty_project_file, graph, tmp_path):
+        """Saves a project with these images, moves them, and returns the value of each image that is loaded again"""
+
+        def load(moves):
+            serializer.topLevelOperator.DatasetGroup.resize(len(moves))
+            for lane, (old, _) in enumerate(moves):
+                path = tmp_path / old
+                path.parent.mkdir(parents=True, exist_ok=True)
+                vigra.impex.writeImage(numpy.full((4, 5), lane, dtype="uint8"), str(path))
+                info = FilesystemDatasetInfo(filePath=path.as_posix())
+                serializer.topLevelOperator.DatasetGroup[lane][0].setValue(info)
+            empty_project_file.create_dataset("ilastikVersion", data=b"1.0.0")
+            serializer.serializeToHdf5(empty_project_file, empty_project_file.filename)
+
+            for old, new in moves:
+                (tmp_path / new).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(tmp_path / old, tmp_path / new)
+
+            op_loaded = OpMultiLaneDataSelectionGroup(graph=graph)
+            op_loaded.DatasetRoles.setValue(["Raw Data"])
+            op_loaded.WorkingDirectory.setValue(tmp_path)
+            deserializer = DataSelectionSerializer(op_loaded, serializer.topGroupName)
+            deserializer.deserializeFromHdf5(empty_project_file, empty_project_file.filename, headless=False)
+            assert deserializer.isDirty(), "The new paths have to be saved"
+            return [image[:].wait().max() for image in op_loaded.Image]
+
+        return load
+
+    @pytest.mark.parametrize(
+        "moves",
+        [
+            [("old/a.png", "new/a.png"), ("old/b.png", "new/b.png"), ("old/c.png", "new/c.png")],
+            # same names in different folders
+            [("old/1/a.png", "new/1/a.png"), ("old/2/a.png", "new/2/a.png"), ("old/b.png", "new/b.png")],
+            # only the last folder has another name
+            [("old/1/a.png", "old/one/a.png"), ("old/1/b.png", "old/one/b.png")],
+        ],
+    )
+    def test_asks_only_once_if_images_were_moved_together(self, user, load_after_moving, tmp_path, moves):
+        user.selects = [[tmp_path / moves[0][1]]]
+
+        assert load_after_moving(moves) == list(range(len(moves)))
+        assert user.call_count == 1
+
+    def test_asks_again_if_an_image_is_somewhere_else(self, user, load_after_moving, tmp_path):
+        moves = [("a.png", "new/a.png"), ("b.png", "new/b.png"), ("c.png", "other/c.png"), ("d.png", "other/d.png")]
+        user.selects = [[tmp_path / "new/a.png"], [tmp_path / "other/c.png"]]
+
+        assert load_after_moving(moves) == [0, 1, 2, 3]
+        assert user.call_count == 2
+
+    def test_user_selects_all_moved_images_at_once(self, user, load_after_moving, tmp_path):
+        moves = [("old/a.png", "new/a.png"), ("old/b.png", "new/b.png"), ("old/c.png", "new/c.png")]
+        user.selects = [[tmp_path / "new" / name for name in ("c.png", "a.png", "b.png")]]
+
+        assert load_after_moving(moves) == [0, 1, 2]
+        assert user.call_count == 1
