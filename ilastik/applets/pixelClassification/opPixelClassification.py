@@ -652,7 +652,7 @@ class OpPredictionPipeline(OpPredictionPipelineNoCache):
         self.opUncertaintyCache.BlockShape.setValue((blockShapeX, blockShapeY, blockShapeZ))
 
         pmap_shape = self.predict.PMaps.meta.getTaggedShape()
-        is_data_3d = all(pmap_shape[ax] > 3 for ax in "xyz" if ax in pmap_shape)
+        is_data_3d = all(pmap_shape.get(ax, 1) > 3 for ax in "xyz")
         if is_data_3d:
             block_size = 64
         else:
