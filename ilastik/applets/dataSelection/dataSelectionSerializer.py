@@ -18,9 +18,11 @@
 # on the ilastik web site at:
 # 		   http://ilastik.org/license.html
 ###############################################################################
+import glob
 import logging
 import os
 from pathlib import Path
+from typing import Dict, Optional
 
 import vigra
 
@@ -59,6 +61,29 @@ def _confirmLoadLegacyProject():
         QMessageBox.Yes | QMessageBox.No,
     )
     return should_load == QMessageBox.Yes
+
+
+def _find_moved_file(missing_path: str, moved_files: Dict[str, str]) -> Optional[str]:
+    """
+    Files are usually moved together. So if other missing files were already found, this one is probably there, too.
+
+    Args:
+        missing_path: Where the file was when the project was saved
+        moved_files: {old path: new path} of the files that were already found
+
+    Returns:
+        New path of the file, or None if it can't be found
+    """
+    for old_path, new_path in moved_files.items():
+        old, new = Path(old_path), Path(new_path)
+        # Both paths usually have the same end. What comes before is the folder that was moved.
+        while old.name and old.name == new.name:
+            old, new = old.parent, new.parent
+        if old in Path(missing_path).parents:
+            candidate = (new / Path(missing_path).relative_to(old)).as_posix()
+            if glob.glob(candidate):  # Same check as in DatasetInfo.expand_path
+                return candidate
+    return None
 
 
 class DataSelectionSerializer(AppletSerializer):
@@ -195,20 +220,21 @@ class DataSelectionSerializer(AppletSerializer):
         self.topLevelOperator.WorkingDirectory.disconnect()
 
         missing_role_warning_issued = False
+        moved_files = {}  # {old path: new path} of missing files, so that the user only has to look for one of them
         for laneIndex, (_, laneGroup) in enumerate(sorted(infoDir.items())):
 
             # BACKWARDS COMPATIBILITY:
             # Handle projects that didn't support multiple datasets per lane
             if backwards_compatibility_mode:
                 assert "location" in laneGroup
-                datasetInfo, dirty = self._readDatasetInfo(laneGroup, projectFilePath, headless)
+                datasetInfo, dirty = self._readDatasetInfo(laneGroup, projectFilePath, headless, moved_files)
                 force_dirty |= dirty
 
                 # Give the new info to the operator
                 self.topLevelOperator.DatasetGroup[laneIndex][0].setValue(datasetInfo)
             else:
                 for roleName, infoGroup in sorted(laneGroup.items()):
-                    datasetInfo, dirty = self._readDatasetInfo(infoGroup, projectFilePath, headless)
+                    datasetInfo, dirty = self._readDatasetInfo(infoGroup, projectFilePath, headless, moved_files)
                     force_dirty |= dirty
 
                     # Give the new info to the operator
@@ -235,7 +261,7 @@ class DataSelectionSerializer(AppletSerializer):
 
         self._dirty = force_dirty
 
-    def _readDatasetInfo(self, infoGroup, projectFilePath, headless):
+    def _readDatasetInfo(self, infoGroup, projectFilePath, headless, moved_files):
         # Unready datasets are represented with an empty group.
         if len(infoGroup) == 0:
             return None, False
@@ -275,6 +301,12 @@ class DataSelectionSerializer(AppletSerializer):
 
             repaired_paths = []
             for missing_path in e.filename.split(os.path.pathsep):
+                moved_path = _find_moved_file(missing_path, moved_files)
+                if moved_path:
+                    logger.info(f"Found missing file {missing_path} at {moved_path}")
+                    dirty = True
+                    repaired_paths.append(moved_path)
+                    continue
                 should_repair = QMessageBox.question(
                     None,
                     "Missing file",
@@ -291,6 +323,10 @@ class DataSelectionSerializer(AppletSerializer):
                 if not paths:
                     raise e
                 dirty = True
+                same_name = [p for p in paths if p.name == Path(missing_path).name]
+                if same_name:  # The user can also select all moved images at once
+                    paths = same_name
+                moved_files[missing_path] = str(paths[0])
                 repaired_paths.extend([str(p) for p in paths])
 
             if "filePath" in infoGroup:
