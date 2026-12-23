@@ -836,7 +836,7 @@ class UnionFindArray(object):
         return a
 
     def __str__(self):
-        s = "<UnionFindArray>\n{}".format(self._map)
+        return "<UnionFindArray>\n{}".format(self._map)
 
     def __getstate__(self):
         odict = self.__dict__.copy()
