@@ -41,7 +41,7 @@ import vigra
 
 # lazyflow
 from lazyflow.stype import ArrayLike
-from lazyflow.operators import OpSingleChannelSelector, OpWrapSlot
+from lazyflow.operators import OpPixelOperator, OpSingleChannelSelector, OpWrapSlot
 from lazyflow.operators.opReorderAxes import OpReorderAxes
 
 # volumina
@@ -394,7 +394,14 @@ class LayerViewerGui(with_metaclass(LayerViewerGuiMetaclass, QWidget)):
         # But why would you use uint32 for a binary mask anyway?
         colortable = [QColor(0, 0, 0, 255).rgba()]
         colortable += 255 * [QColor(0, 0, 0, 0).rgba()]
-        layer = ColortableLayer(createDataSource(slot), colortable, priority=priority)
+        display_slot = slot
+        if numpy.issubdtype(slot.meta.dtype, numpy.floating):
+            # ColortableLayer indexes colors with integers. Convert only the display data.
+            display_op = OpPixelOperator(
+                parent=slot.operator, Input=slot, Function=lambda data: (data != 0).astype(numpy.uint8)
+            )
+            display_slot = display_op.Output
+        layer = ColortableLayer(createDataSource(display_slot), colortable, priority=priority)
         return layer
 
     @classmethod
