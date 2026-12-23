@@ -32,7 +32,7 @@ import vigra
 from lazyflow.graph import Operator, InputSlot, OutputSlot
 from lazyflow.operators.opCache import ManagedBlockedCache
 from lazyflow.request import RequestLock
-from lazyflow.roi import getIntersection, roiFromShape, roiToSlice, containing_rois
+from lazyflow.roi import getIntersection, roiFromShape, roiToSlice
 
 import logging
 
@@ -119,14 +119,34 @@ class OpUnblockedArrayCache(Operator, ManagedBlockedCache):
         self._fetch_and_store_block(request_roi, out=result)
 
     def _get_containing_block_roi(self, request_roi):
-        # Does this roi happen to fit ENTIRELY within an existing stored block?
-        request_roi = self._standardize_roi(*request_roi)
-        outer_rois = containing_rois(list(self._block_data.keys()), request_roi)
-        if len(outer_rois) > 0:
-            # Standardize roi for usage as dict key
-            block_roi = self._standardize_roi(*outer_rois[0])
-            return block_roi
+        """
+        Does this roi happen to fit ENTIRELY within an existing stored block?
+        Returns the roi of this block, or None.
+
+        The cache can hold thousands of blocks, so we don't compare the roi with each of them.
+        Blocks with the same shape and the same offset form a regular grid, and only one block of a grid
+        can contain the start of the roi. So we only need to look at this one block per grid.
+        Usually there are very few grids: One for the normal blocks, and some for the smaller blocks
+        at the border of the image.
+        """
+        start, stop = self._standardize_roi(*request_roi)
+        for shape, offset in list(self._block_grids):  # Copied, because another thread could add a grid
+            block_start = tuple(r - (r - o) % s for r, o, s in zip(start, offset, shape))
+            block_stop = tuple(b + s for b, s in zip(block_start, shape))
+            fits_in_block = all(r <= b for r, b in zip(stop, block_stop))
+            if fits_in_block and (block_start, block_stop) in self._block_data:
+                return (block_start, block_stop)
         return None
+
+    def _remember_block_grid(self, block_roi):
+        """
+        Must be called for every stored block. Otherwise, _get_containing_block_roi() doesn't find it.
+        """
+        start, stop = self._standardize_roi(*block_roi)
+        shape = tuple(b - a for a, b in zip(start, stop))
+        if all(shape):  # Empty blocks don't contain anything
+            offset = tuple(a % s for a, s in zip(start, shape))
+            self._block_grids.add((shape, offset))
 
     def _fetch_and_store_block(self, block_roi, out):
         if out is not None:
@@ -183,6 +203,7 @@ class OpUnblockedArrayCache(Operator, ManagedBlockedCache):
             # (Could have happened via propagateDirty() or eventually the arrayCacheMemoryMgr)
             if block_roi in self._block_locks:
                 self._block_data[block_roi] = block_storage_data
+                self._remember_block_grid(block_roi)
 
         self._last_access_times[block_roi] = time.time()
 
@@ -283,3 +304,6 @@ class OpUnblockedArrayCache(Operator, ManagedBlockedCache):
             self._block_data = {}
             self._block_locks = {}
             self._last_access_times = collections.defaultdict(float)
+            # The (shape, offset) of every block grid, see _get_containing_block_roi().
+            # A grid stays in here when its blocks are freed. This only costs one unsuccessful lookup.
+            self._block_grids = set()

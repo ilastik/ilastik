@@ -1,11 +1,12 @@
 from builtins import range
 from builtins import object
 import numpy as np
+import pytest
 import vigra
 
 from lazyflow.request import RequestPool
 from lazyflow.graph import Graph
-from lazyflow.roi import roiToSlice
+from lazyflow.roi import containing_rois, roiToSlice
 from lazyflow.operators.opUnblockedArrayCache import OpUnblockedArrayCache
 from lazyflow.utility.testing import OpArrayPiperWithAccessCount
 
@@ -168,3 +169,74 @@ class TestOpUnblockedArrayCacheCache(object):
         cache_data = opCache.Output(*inner_roi).wait()
         assert (cache_data == data[roiToSlice(*inner_roi)]).all()
         assert opDataProvider.accessCount == 0
+
+
+@pytest.fixture
+def op_data(graph):
+    op = OpArrayPiperWithAccessCount(graph=graph)
+    op.Input.setValue(vigra.taggedView(np.arange(50 * 60).reshape(50, 60), "yx"))
+    return op
+
+
+@pytest.fixture
+def op_cache(graph, op_data):
+    op = OpUnblockedArrayCache(graph=graph)
+    op.Input.connect(op_data.Output)
+    return op
+
+
+@pytest.mark.parametrize(
+    "request_roi, expected_block",
+    [
+        (((10, 10), (20, 20)), ((10, 10), (20, 20))),  # the block itself
+        (((12, 13), (20, 14)), ((10, 10), (20, 20))),  # inside of a block, up to its end
+        (((29, 19), (30, 20)), ((20, 10), (30, 20))),  # the last pixel of its neighbor
+        (((4, 28), (8, 30)), ((3, 7), (8, 30))),  # inside of a block with another shape
+        (((15, 10), (25, 20)), None),  # in two blocks, but not completely in one of them
+        (((2, 7), (8, 30)), None),  # starts outside
+        (((12, 13), (14, 21)), None),  # ends outside
+        (((40, 40), (45, 45)), None),  # no block there
+    ],
+)
+def test_containing_block(op_cache, request_roi, expected_block):
+    for block in [((10, 10), (20, 20)), ((20, 10), (30, 20)), ((3, 7), (8, 30))]:
+        op_cache.Output(*block).wait()
+
+    assert op_cache._get_containing_block_roi(request_roi) == expected_block
+
+
+def test_containing_block_same_result_as_comparing_with_all_blocks(op_cache):
+    rng = np.random.default_rng(0)
+
+    def random_roi(max_size):
+        start = rng.integers(0, (50 - max_size, 60 - max_size))
+        stop = start + rng.integers(1, max_size + 1, size=2)
+        return tuple(start.tolist()), tuple(stop.tolist())
+
+    # Blocks of all shapes, at all positions. Many of them overlap.
+    blocks = {random_roi(max_size=15) for _ in range(200)}
+    for block in blocks:
+        op_cache.Input[roiToSlice(*block)] = np.zeros(np.subtract(*block[::-1]))
+    # Some blocks are removed again
+    for block in sorted(blocks)[::3]:
+        op_cache.freeBlock(block)
+        blocks.remove(block)
+
+    num_found = 0
+    for _ in range(1000):
+        request_roi = random_roi(max_size=8)
+        expected_blocks = containing_rois(sorted(blocks), request_roi).tolist()
+        found_block = op_cache._get_containing_block_roi(request_roi)
+        if found_block is None:
+            assert not expected_blocks
+        else:
+            assert np.array(found_block).tolist() in expected_blocks
+            num_found += 1
+
+    assert 100 < num_found < 900, "This test needs both kinds of requests"
+
+
+def test_empty_request(op_cache):
+    assert op_cache.Output((10, 10), (10, 20)).wait().shape == (0, 10)
+    assert op_cache.Output((10, 10), (10, 20)).wait().shape == (0, 10)
+    assert op_cache.Output((10, 10), (20, 20)).wait().shape == (10, 10)

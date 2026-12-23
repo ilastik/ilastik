@@ -127,6 +127,52 @@ class TestOpBlockedArrayCache:
         self.opCache.CompressionEnabled.setValue(True)
         self.testCacheAccess()
 
+    def testBlockWithOtherShape(self):
+        """
+        Blocks don't always match the BlockShape, for example if they come from an old project file.
+        """
+        stored = make_key[0:1, 10:50, 5:45, 0:10, 0:1]
+        self.opCache.Input[stored] = self.data[stored].view(numpy.ndarray)
+
+        inside = make_key[0:1, 15:45, 30:45, 0:10, 0:1]
+        assert (self.opCache.Output(inside).wait() == self.data[inside].view(numpy.ndarray)).all()
+        assert self.opProvider.accessCount == 0
+
+        # Only the second half needs a new block
+        partly_inside = make_key[0:1, 25:55, 30:40, 0:10, 0:1]
+        assert (self.opCache.Output(partly_inside).wait() == self.data[partly_inside].view(numpy.ndarray)).all()
+        assert self.opProvider.accessCount == 1
+
+    def testChangedBlockShape(self):
+        slicing = make_key[0:1, 20:40, 20:40, 0:10, 0:1]
+        self.opCache.Output(slicing).wait()
+        assert self.opProvider.accessCount == 1
+
+        # The old block is still valid
+        self.opCache.BlockShape.setValue((1, 30, 30, 10, 1))
+        inside = make_key[0:1, 30:40, 30:40, 0:10, 0:1]
+        assert (self.opCache.Output(inside).wait() == self.data[inside].view(numpy.ndarray)).all()
+        assert self.opProvider.accessCount == 1
+
+        # This is more than the old block, so the new blocks are needed
+        bigger = make_key[0:1, 30:60, 30:60, 0:10, 0:1]
+        assert (self.opCache.Output(bigger).wait() == self.data[bigger].view(numpy.ndarray)).all()
+        assert self.opProvider.accessCount == 2
+
+    @pytest.mark.parametrize("size", [100, 1000])
+    def testLookupDoesNotDependOnNumberOfBlocks(self, size):
+        """
+        Looking for a block takes one step per block grid, so there must not be more grids if there are more blocks.
+        """
+        self.opProvider.Input.setValue(vigra.taggedView(numpy.zeros((size, size), numpy.uint8), "yx"))
+        self.opCache.BlockShape.setValue((30, 30))
+        self.opCache.Output[:].wait()
+
+        blocks_per_axis = size // 30 + 1
+        assert len(self.opCache.CleanBlocks.value) == blocks_per_axis**2
+        # Normal blocks, smaller blocks at the bottom and at the right border, and the one in the corner
+        assert len(self.opCache._opSimpleBlockedArrayCache._block_grids) == 4
+
     def testDirtySource(self):
         opCache = self.opCache
         opProvider = self.opProvider
