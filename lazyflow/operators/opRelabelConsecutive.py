@@ -22,7 +22,7 @@ import collections
 import logging
 import time
 from functools import partial
-from typing import Dict, Tuple, Union
+from typing import Dict, Set, Tuple, Union
 
 import numpy
 import numpy.typing as npt
@@ -349,6 +349,7 @@ class OpRelabelConsecutive5D(OpUnblockedArrayCache):
             if block_roi in self._block_locks:
                 self._block_data[block_roi] = block_storage_data
                 self._block_dicts[block_roi] = block_relabel_dict
+                self._remember_block_grid(block_roi)
 
         self._last_access_times[block_roi] = time.perf_counter()
 
@@ -361,6 +362,7 @@ class OpRelabelConsecutive5D(OpUnblockedArrayCache):
             self._block_dicts: Dict[RoiTuple, Dict[int, int]] = {}
             self._block_locks: Dict[RoiTuple, RequestLock] = {}
             self._last_access_times: Dict[RoiTuple, float] = collections.defaultdict(float)
+            self._block_grids: Set[Tuple[Tuple[int, ...], Tuple[int, ...]]] = set()
 
     def _setInSlot(self, slot, subindex, roi, block_data: Tuple[npt.NDArray, Dict[int, int]]):
         """
