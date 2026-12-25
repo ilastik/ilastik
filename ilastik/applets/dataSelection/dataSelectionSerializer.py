@@ -127,6 +127,7 @@ class DataSelectionSerializer(AppletSerializer):
 
         # Rebuild the list of infos
         roleNames = self.topLevelOperator.DatasetRoles.value
+        projectDir = Path(projectFilePath).absolute().parent
         internal_datasets_to_keep = set()
         for laneIndex, multislot in enumerate(self.topLevelOperator.DatasetGroup):
             laneGroupName = "lane{:04d}".format(laneIndex)
@@ -137,7 +138,11 @@ class DataSelectionSerializer(AppletSerializer):
                     datasetInfo = slot.value
                     if isinstance(datasetInfo, ProjectInternalDatasetInfo):
                         internal_datasets_to_keep.add(hdf5File[datasetInfo.inner_path])
-                    for k, v in datasetInfo.to_json_data().items():
+                    if isinstance(datasetInfo, RelativeFilesystemDatasetInfo):
+                        infoData = datasetInfo.to_json_data_for_project_dir(projectDir)
+                    else:
+                        infoData = datasetInfo.to_json_data()
+                    for k, v in infoData.items():
                         if v is not None:
                             infoGroup.create_dataset(k, data=v)
         if self.local_data_path.as_posix() in hdf5File:
@@ -334,6 +339,13 @@ class DataSelectionSerializer(AppletSerializer):
 
         self.topLevelOperator.WorkingDirectory.setValue(newdir)
         self._projectFilePath = newdir
+
+    def dependsOnProjectDirectory(self) -> bool:
+        return any(
+            slot.ready() and isinstance(slot.value, RelativeFilesystemDatasetInfo)
+            for multislot in self.topLevelOperator.DatasetGroup
+            for slot in multislot
+        )
 
     def isDirty(self):
         """Return true if the current state of this item

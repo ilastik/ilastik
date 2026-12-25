@@ -822,6 +822,21 @@ class RelativeFilesystemDatasetInfo(FilesystemDatasetInfo):
     def effective_path(self) -> str:
         return os.path.pathsep.join(str(Path(p).relative_to(self.base_dir)) for p in self.expanded_paths)
 
+    def to_json_data_for_project_dir(self, project_dir: Path) -> Dict:
+        """
+        Like `to_json_data`, but for a project file in `project_dir`, which can differ from the current
+        project's directory (`base_dir`) when saving a copy.
+        Falls back to an absolute link if the data is not below `project_dir`.
+        """
+        data = self.to_json_data()
+        try:
+            paths = [str(Path(p).relative_to(project_dir)) for p in self.expanded_paths]
+        except ValueError:
+            paths = self.expanded_paths
+            data["__class__"] = FilesystemDatasetInfo.__name__.encode("utf-8")
+        data["filePath"] = os.path.pathsep.join(paths).encode("utf-8")
+        return data
+
 
 class OpDataSelection(Operator):
     """

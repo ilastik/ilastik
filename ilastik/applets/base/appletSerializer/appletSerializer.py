@@ -250,6 +250,13 @@ class AppletSerializer(ABC):
         """
         pass
 
+    def dependsOnProjectDirectory(self) -> bool:
+        """Optional override for subclasses. Return True if the serialized
+        state is only valid in the current project file's directory, e.g.
+        because it contains relative paths. It is then serialized again,
+        rather than copied, when saving to a different directory."""
+        return False
+
     def updateWorkingDirectory(self, newdir, olddir):
         """Optional override for subclasses. Called when the
         working directory is changed and relative paths have

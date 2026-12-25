@@ -22,6 +22,7 @@ import os
 import gc
 import copy
 import platform
+from pathlib import Path
 from typing import Optional, List, Type, Dict
 
 import h5py
@@ -329,6 +330,8 @@ class ProjectManager(object):
         Copy the project file as it is, then serialize any dirty state into the copy.
         Original serializers and project file should not be touched.
         """
+        old_dir = Path(self.currentProjectFile.filename).absolute().parent
+        directory_changed = Path(snapshotPath).absolute().parent != old_dir
         with h5py.File(snapshotPath, "w") as snapshotFile:
             # Minor GUI nicety: Pre-activate the progress signals for dirty applets so
             #  the progress manager treats these tasks as a group instead of several sequential jobs.
@@ -350,7 +353,11 @@ class ProjectManager(object):
                             serializer.base_initialized
                         ), "AppletSerializer subclasses must call AppletSerializer.__init__ upon construction."
 
-                        if serializer.isDirty() or serializer.shouldSerialize(self.currentProjectFile):
+                        if (
+                            serializer.isDirty()
+                            or serializer.shouldSerialize(self.currentProjectFile)
+                            or (directory_changed and serializer.dependsOnProjectDirectory())
+                        ):
                             # Use a COPY of the serializer, so the original serializer doesn't forget it's dirty state
                             serializerCopy = copy.copy(serializer)
                             serializerCopy.serializeToHdf5(snapshotFile, snapshotPath)
