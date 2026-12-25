@@ -740,8 +740,10 @@ class FilesystemDatasetInfo(DatasetInfo):
         return op_reader.Output
 
     @classmethod
-    def from_h5_group(cls, data: h5py.Group):
-        params = {"project_file": data.file, "filePath": data["filePath"][()].decode("utf-8")}
+    def from_h5_group(cls, data: h5py.Group, params: Dict = None):
+        params = params or {}
+        if "filePath" not in params:
+            params["filePath"] = data["filePath"][()].decode("utf-8")
         return super().from_h5_group(data, params)
 
     def isHdf5(self) -> bool:

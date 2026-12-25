@@ -293,10 +293,10 @@ class DataSelectionSerializer(AppletSerializer):
                 dirty = True
                 repaired_paths.extend([str(p) for p in paths])
 
-            if "filePath" in infoGroup:
-                del infoGroup["filePath"]
-            infoGroup["filePath"] = os.path.pathsep.join(repaired_paths).encode("utf-8")
-            datasetInfo = FilesystemDatasetInfo.from_h5_group(infoGroup)
+            # Don't write to the project file while loading: the new path is stored when the user saves
+            datasetInfo = FilesystemDatasetInfo.from_h5_group(
+                infoGroup, params={"filePath": os.path.pathsep.join(repaired_paths)}
+            )
 
         return datasetInfo, dirty
 
