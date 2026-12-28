@@ -26,6 +26,7 @@ ilastik.ilastik_logging.default_config.init()
 
 import unittest
 import numpy as np
+import pytest
 import vigra
 from lazyflow.graph import Graph
 from ilastik.applets.objectClassification.opObjectClassification import (
@@ -36,6 +37,7 @@ from ilastik.applets.objectClassification.opObjectClassification import (
     OpObjectClassification,
     OpBadObjectsToWarningMessage,
     OpMaxLabel,
+    TableExporter,
 )
 
 from lazyflow.classifiers import ParallelVigraRfLazyflowClassifier
@@ -629,3 +631,45 @@ class TestFullOperator(unittest.TestCase):
     def test_unfavorable_conditions(self):
         # TODO write test with not so nice input
         pass
+
+
+@pytest.mark.parametrize(
+    "initial_type, path, expected_type",
+    [
+        ("h5", "{dataset_dir}/{nickname}_table.csv", "csv"),
+        ("csv", "{dataset_dir}/{nickname}_table.h5", "h5"),
+        ("csv", "/some/dir/table.HDF5", "h5"),
+        ("h5", "/some/dir/table.h5", "h5"),
+        ("csv", "/some/dir/table", "csv"),
+    ],
+)
+def test_table_exporter_override_file_path_infers_file_type(initial_type, path, expected_type):
+    op = OpObjectClassification(graph=Graph())
+    exporter = TableExporter(op)
+    exporter.configure_table_export_settings(
+        {"file type": initial_type, "file path": "/old/path", "compression": {}}, ["Count"]
+    )
+
+    exporter.override_file_path(path)
+
+    settings, selected_features = exporter.get_table_export_settings()
+    assert settings["file path"] == path
+    assert settings["file type"] == expected_type
+    assert selected_features == ["Count"]
+    if expected_type == "h5":
+        # keys that TableExporter.do_export reads for h5 tables
+        assert "margin" in settings
+        assert "include raw" in settings
+
+
+def test_table_exporter_override_file_path_keeps_h5_options():
+    op = OpObjectClassification(graph=Graph())
+    exporter = TableExporter(op)
+    h5_settings = {"file type": "h5", "file path": "/old.h5", "compression": {}, "margin": 5, "include raw": True}
+    exporter.configure_table_export_settings(h5_settings, ["Count"])
+
+    exporter.override_file_path("/new.hdf5")
+
+    settings, _ = exporter.get_table_export_settings()
+    assert settings["margin"] == 5
+    assert settings["include raw"] is True
