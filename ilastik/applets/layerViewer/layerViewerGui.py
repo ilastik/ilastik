@@ -26,6 +26,8 @@ import logging
 from typing import Union
 from future.utils import with_metaclass
 
+from volumina.layer import NormalizationType
+
 logger = logging.getLogger(__name__)
 
 # SciPy
@@ -367,7 +369,7 @@ class LayerViewerGui(with_metaclass(LayerViewerGuiMetaclass, QWidget)):
         source = createDataSource(slot)
         layer = GrayscaleLayer(source, window_leveling=True, priority=priority)
         layer.numberOfChannels = n_channels
-        layer.set_normalize(0, (slot.meta.normalizeDisplay and slot.meta.drange) or None)
+        layer.set_normalize(0, (slot.meta.normalizeDisplay and slot.meta.drange) or NormalizationType.AUTO_NORMALIZE)
         return layer
 
     @classmethod
@@ -450,7 +452,9 @@ class LayerViewerGui(with_metaclass(LayerViewerGuiMetaclass, QWidget)):
         layer = RGBALayer(red=redSource, green=greenSource, blue=blueSource, alpha=alphaSource, priority=priority)
         for i in range(4):
             if [redSource, greenSource, blueSource, alphaSource][i]:
-                layer.set_normalize(i, (slot.meta.normalizeDisplay and slot.meta.drange) or None)
+                layer.set_normalize(
+                    i, (slot.meta.normalizeDisplay and slot.meta.drange) or NormalizationType.AUTO_NORMALIZE
+                )
 
         return layer
 
