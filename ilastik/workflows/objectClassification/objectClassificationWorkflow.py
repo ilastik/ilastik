@@ -213,7 +213,11 @@ class ObjectClassificationWorkflow(Workflow):
     @property
     def exportsArgParser(self):
         parser = argparse.ArgumentParser()
-        parser.add_argument("--table_filename", help="The location to export the object feature/prediction CSV file.")
+        parser.add_argument(
+            "--table_filename",
+            help="The location to export the object feature/prediction table. "
+            "The table format (csv or h5) is chosen from the file extension.",
+        )
         exportImageArgGroup = parser.add_mutually_exclusive_group()
         exportImageArgGroup.add_argument(
             "--export_object_prediction_img",

@@ -19,6 +19,7 @@
 # 		   http://ilastik.org/license.html
 ###############################################################################
 from typing import Tuple
+import os
 import numpy
 import numpy.typing as npt
 import time
@@ -49,6 +50,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 MISSING_VALUE = 0
+
+# Table formats understood by ExportFile.write_all, keyed by file extension
+TABLE_FILE_TYPES_BY_EXTENSION = {".csv": "csv", ".h5": "h5", ".hd5": "h5", ".hdf5": "h5"}
 
 
 class InvalidObjectIndex(BaseException):
@@ -103,6 +107,20 @@ class TableExporter(ExportingOperator):
 
         assert "file path" in settings, "Expected settings dict to contain a 'file path' key.  Did you rename that key?"
         settings["file path"] = path
+
+        # Let the extension of the new path decide the table format,
+        # the same way the export dialog does when a path is entered there.
+        file_type = TABLE_FILE_TYPES_BY_EXTENSION.get(os.path.splitext(path)[1].lower())
+        if file_type is not None and file_type != settings.get("file type"):
+            logger.info(f"Exporting object table as {file_type} to match the extension of {path}")
+            settings["file type"] = file_type
+        if settings.get("file type") == "h5":
+            # do_export needs these for h5; same defaults as the export dialog
+            settings.setdefault("normalize", True)
+            settings.setdefault("margin", 0)
+            settings.setdefault("include raw", False)
+            settings.setdefault("compression", {})
+
         self.configure_table_export_settings(settings, selected_features)
 
     def do_export(self, settings, selected_features, progress_slot, lane_index, filename_suffix=""):
