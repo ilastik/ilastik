@@ -185,10 +185,10 @@ class CarvingSerializer(AppletSerializer):
                 z = numpy.zeros(bounding_box_roi[1] - bounding_box_roi[0], dtype=dtype)
                 if fg_voxels is not None:
                     fg_voxels = fg_voxels - numpy.array([bounding_box_roi[0]]).transpose()
-                    z[list(fg_voxels)] = 2  # fg_voxels is a 3xn numpy array, break it up into a list with three entries
+                    z[*fg_voxels] = 2  # fg_voxels is a 3xn numpy array, unpack it into one index array per axis
                 if bg_voxels is not None:
                     bg_voxels = bg_voxels - numpy.array([bounding_box_roi[0]]).transpose()
-                    z[list(bg_voxels)] = 1
+                    z[*bg_voxels] = 1
 
                 bounding_box_slicing = roiToSlice(bounding_box_roi[0], bounding_box_roi[1])
                 opCarving.WriteSeeds[(slice(0, 1),) + bounding_box_slicing + (slice(0, 1),)] = z[
